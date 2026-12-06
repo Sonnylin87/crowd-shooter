@@ -131,26 +131,11 @@ export class Game {
     this.warn.rotation.x = -Math.PI / 2; this.warn.position.y = 0.05; this.warn.visible = false;
     S.add(this.warn);
 
-    // Boss 模型
+    // Boss 模型：每關進場時依 look 重新組裝（buildBoss）
     this.bossMat = new THREE.MeshLambertMaterial({ color: 0xc62828, emissive: 0x000000 });
-    const darkMat = new THREE.MeshLambertMaterial({ color: 0x7a1414 });
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfff27a });
+    this.bossDark = new THREE.MeshLambertMaterial({ color: 0x7a1414 });
+    this.bossEye = new THREE.MeshBasicMaterial({ color: 0xfff27a });
     const bg = new THREE.Group();
-    const bBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.9, 1.2, 4, 12), this.bossMat); bBody.position.y = 1.5;
-    const bHead = new THREE.Mesh(new THREE.SphereGeometry(0.62, 14, 10), this.bossMat); bHead.position.y = 3.0;
-    bg.add(bBody, bHead);
-    for (const sx of [-1, 1]) {
-      const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 1.1, 3, 8), this.bossMat);
-      arm.position.set(sx * 1.2, 1.7, 0); arm.rotation.z = sx * 0.25;
-      const fist = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), darkMat);
-      fist.position.set(sx * 1.38, 0.95, 0);
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), eyeMat);
-      eye.position.set(sx * 0.22, 3.08, 0.55);
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.5, 8), darkMat);
-      horn.position.set(sx * 0.38, 3.55, 0); horn.rotation.z = -sx * 0.4;
-      bg.add(arm, fist, eye, horn);
-    }
-    bg.rotation.y = 0; // 面向鏡頭（+z）
     bg.visible = false;
     S.add(bg);
     this.bossGroup = bg;
@@ -208,6 +193,69 @@ export class Game {
     this.ring.visible = false;
   }
 
+  // 依 config 的 look 組出這一關的魔王（大小維持跟原本差不多，碰撞與血條位置不用改）
+  buildBoss(look, baseColor) {
+    const G = this.bossGroup;
+    for (const c of [...G.children]) { G.remove(c); c.geometry.dispose(); }
+    const M = this.bossMat, D = this.bossDark, E = this.bossEye;
+    M.color.setHex(baseColor).offsetHSL(look.hue, 0, look.light);
+    D.color.copy(M.color).multiplyScalar(0.55);
+    E.color.setHex(look.eyeColor);
+    const add = (geo, mat, x, y, z, rz = 0, rx = 0) => {
+      const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, 0, rz); G.add(m); return m;
+    };
+    const w = look.bodyW;
+    // 身體
+    if (look.body === 'box') add(new THREE.BoxGeometry(1.7 * w, 2.2, 1.3), M, 0, 1.55, 0);
+    else if (look.body === 'round') add(new THREE.SphereGeometry(1.1 * w, 16, 12), M, 0, 1.6, 0);
+    else add(new THREE.CapsuleGeometry(0.9 * w, 1.2, 4, 12), M, 0, 1.5, 0);
+    if (look.belt) add(new THREE.CylinderGeometry(0.95 * w, 0.95 * w, 0.25, 16), D, 0, 1.15, 0);
+    // 頭
+    const hs = 0.62 * look.headS, hy = 2.7 + hs * 0.55;
+    if (look.head === 'box') add(new THREE.BoxGeometry(hs * 1.7, hs * 1.5, hs * 1.5), M, 0, hy, 0);
+    else if (look.head === 'cone') add(new THREE.ConeGeometry(hs * 1.05, hs * 2.1, 10), M, 0, hy + 0.15, 0);
+    else add(new THREE.SphereGeometry(hs, 14, 10), M, 0, hy, 0);
+    // 眼睛
+    const ex = look.eyes === 1 ? [0] : look.eyes === 2 ? [-0.22, 0.22] : [-0.28, 0, 0.28];
+    const er = look.eyes === 1 ? 0.17 : 0.1;
+    for (const x of ex) add(new THREE.SphereGeometry(er, 8, 6), E, x * look.headS, hy + 0.06 + (look.eyes === 3 && x === 0 ? 0.16 : 0), hs * 0.88);
+    // 頭上的角／皇冠／天線
+    const top = hy + hs * (look.head === 'cone' ? 1.1 : 0.85), hl = 0.5 * look.hornLen;
+    if (look.horns === 'two' || look.horns === 'four') {
+      const xs = look.horns === 'two' ? [-1, 1] : [-1, -0.45, 0.45, 1];
+      for (const sx of xs) add(new THREE.ConeGeometry(0.13, hl, 8), D, sx * hs * 0.6, top - 0.1 + hl / 2, 0, -sx * 0.45);
+    } else if (look.horns === 'crown') {
+      add(new THREE.CylinderGeometry(hs * 0.75, hs * 0.75, 0.22, 12), this.gateCrownMat || (this.gateCrownMat = new THREE.MeshLambertMaterial({ color: 0xffc83d })), 0, top, 0);
+      for (let k = 0; k < 5; k++) {
+        const a = k / 5 * Math.PI * 2;
+        add(new THREE.ConeGeometry(0.1, 0.38, 6), this.gateCrownMat, Math.sin(a) * hs * 0.7, top + 0.28, Math.cos(a) * hs * 0.7);
+      }
+    } else if (look.horns === 'antenna') {
+      for (const sx of [-1, 1]) {
+        add(new THREE.CylinderGeometry(0.04, 0.04, hl * 1.6, 6), D, sx * hs * 0.4, top + hl * 0.7, 0, -sx * 0.3);
+        add(new THREE.SphereGeometry(0.13, 8, 6), E, sx * (hs * 0.4 + hl * 0.25), top + hl * 1.45, 0);
+      }
+    }
+    // 手臂與拳頭
+    const al = 1.1 * look.armL, ax = 1.05 + 0.25 * w;
+    for (const sx of [-1, 1]) {
+      add(new THREE.CapsuleGeometry(0.3, al, 3, 8), M, sx * ax, 1.75, 0, sx * 0.25);
+      const fy = 1.75 - al * 0.62;
+      const fx = sx * (ax + al * 0.15);
+      if (look.fist === 'box') add(new THREE.BoxGeometry(0.7, 0.7, 0.7), D, fx, fy, 0);
+      else if (look.fist === 'spike') add(new THREE.IcosahedronGeometry(0.46, 0), D, fx, fy, 0);
+      else add(new THREE.SphereGeometry(0.42, 10, 8), D, fx, fy, 0);
+      if (look.pads) add(new THREE.SphereGeometry(0.45, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), D, sx * (ax - 0.15), 2.45, 0);
+    }
+    // 背上的刺
+    if (look.spikes) for (let k = 0; k < 3; k++) add(new THREE.ConeGeometry(0.16, 0.55, 6), D, 0, 1.2 + k * 0.6, -0.85 * w, 0, -0.6);
+    // 尾巴
+    if (look.tail) {
+      add(new THREE.CapsuleGeometry(0.16, 1.1, 3, 6), M, 0, 0.6, -1.1 * w, 0, 1.1);
+      add(new THREE.ConeGeometry(0.2, 0.4, 6), D, 0, 0.3, -1.75 * w, 0, -1.6);
+    }
+  }
+
   startLevel(idx, up) {
     this.clear();
     const L = C.LEVELS[idx];
@@ -217,7 +265,8 @@ export class Game {
     this.scene.background.setHex(th.bg);
     this.scene.fog.color.setHex(th.bg);
     this.groundMat.color.setHex(th.ground);
-    this.bossMat.color.setHex(th.boss);
+    const be = L.events.find(e => e.type === 'boss');
+    this.buildBoss(be.look, th.boss);
     this.t = 0; this.evI = 0; this.kills = 0;
     this.baseDmg = 1 + 0.1 * up.atk;
     this.baseInterval = C.BASE_FIRE_INTERVAL / (1 + 0.08 * up.rate);
@@ -491,13 +540,24 @@ export class Game {
     this.bossGroup.rotation.set(0, 0, 0);
     this.boss = {
       kind: e.kind, x: 0, y: 0, z: -60, hp: e.hp, maxHp: e.hp, scale: s, r: 1.25 * s,
-      K: C.BOSS_KINDS[e.kind],
-      state: 'walk', timer: 0, jumpT: 3, summonT: 3, flash: 0, speed: C.BOSS_KINDS[e.kind].speed || 3.2, dying: 0,
-      label: this.makeLabel('boss', `<div class="name">${C.BOSS_NAMES[e.kind]}</div><div class="hp"><i></i></div>`),
+      K: this.bossStats(e),
+      state: 'walk', timer: 0, jumpT: 3, summonT: 3, flash: 0, speed: (C.BOSS_KINDS[e.kind].speed || 3.2) * e.mods.speed, dying: 0,
+      label: this.makeLabel('boss', `<div class="name">${e.name}</div><div class="hp"><i></i></div>`),
     };
     this.boss.bar = this.boss.label.querySelector('i');
     sfx.boss();
     this.floatScreen('⚠ BOSS 來襲', 'huge');
+  }
+
+  // 種類的基本招式 × 這隻魔王自己的浮動
+  bossStats(e) {
+    const K = C.BOSS_KINDS[e.kind], m = e.mods;
+    return {
+      charge: K.charge, chargeAt: m.chargeAt,
+      jump: K.jump && K.jump * m.jump,
+      summon: K.summon && K.summon * m.summon,
+      summonN: K.summonN && Math.max(4, K.summonN + m.summonN),
+    };
   }
 
   updateBoss(dt) {
@@ -520,7 +580,7 @@ export class Game {
     const lim = C.TRACK_HALF - 0.6;
     let squash = 1;
     if (b.state === 'walk') {
-      const charging = b.K.charge && b.z > -22;
+      const charging = b.K.charge && b.z > b.K.chargeAt;
       const spd = charging ? 6 : b.speed;
       if (b.z < -0.4) b.z += spd * dt;
       b.x += clamp(this.centerX - b.x, -1.3 * dt, 1.3 * dt);

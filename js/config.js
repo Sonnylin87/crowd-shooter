@@ -188,8 +188,59 @@ function genLevel(i) {
   };
 }
 
-export const LEVELS = Array.from({ length: LEVEL_COUNT }, (_, i) => ({
-  ...makeLevel({ name: `第 ${i + 1} 關`, ...(HANDMADE[i] || genLevel(i)) }),
-  theme: THEMES[Math.floor(i / 10) % THEMES.length],
-  bossLevel: i % 10 === 9,
-}));
+// ---------- 每關的魔王都不一樣：名字、外型、招式數值 ----------
+// 每區 10 個稱號，配上 Boss 種類的稱呼 → 100 個不重複的名字
+const BOSS_TITLES = [
+  ['暗巷', '鐵拳', '霓燈', '夜行', '鋼筋', '地鐵', '水泥', '午夜', '煙囪', '黑幫'],
+  ['流沙', '烈日', '仙人掌', '駝峰', '砂暴', '金字塔', '蠍尾', '海市蜃樓', '枯骨', '黃沙'],
+  ['苔蘚', '藤蔓', '巨木', '毒菇', '蕨葉', '樹根', '螢火', '野莓', '樹皮', '綠影'],
+  ['冰柱', '雪崩', '霜牙', '凍原', '冰晶', '寒風', '雪球', '極光', '冰川', '白霜'],
+  ['熔岩', '火山灰', '烈焰', '硫磺', '赤鐵', '岩漿', '火花', '黑曜石', '焦土', '炎獄'],
+  ['珊瑚', '海藻', '漩渦', '深淵', '珍珠', '海潮', '章魚', '鯊齒', '燈籠魚', '海溝'],
+  ['電音', '螢光', '雷射', '故障', '像素', '迴路', '霓光', '電波', '數位', '幻彩'],
+  ['雲朵', '雷雲', '彩虹', '羽翼', '暴風', '星屑', '晴空', '月光', '流星', '天穹'],
+  ['碎石', '鏽鐵', '斷牆', '灰燼', '殘骸', '瓦礫', '枯藤', '破鐘', '塵埃', '遺跡'],
+  ['魔眼', '血月', '骷髏', '黑焰', '咒印', '暗影', '詛咒', '冥火', '深紅', '終焉'],
+];
+const KIND_NOUN = { charge: '衝撞巨人', jump: '跳躍巨人', summon: '召喚巨人', rage: '狂暴巨人', both: '巨人王' };
+const EYE_COLORS = [0xfff27a, 0x7afff2, 0xff5a5a, 0xb6ff5a, 0xffffff, 0xd07aff];
+
+function bossIdentity(i, kind) {
+  const r = rng(i * 104729 + 7);
+  const pick = a => a[Math.floor(r() * a.length)];
+  const range = (a, b) => a + r() * (b - a);
+  const king = kind === 'both';
+  const area = Math.floor(i / 10) % BOSS_TITLES.length;
+  const look = {
+    body: pick(['capsule', 'box', 'round']),
+    bodyW: range(0.85, 1.2),
+    head: pick(['sphere', 'box', 'cone']),
+    headS: range(0.8, 1.25),
+    eyes: pick([1, 2, 2, 3]),
+    eyeColor: pick(EYE_COLORS),
+    horns: king ? 'crown' : pick(['none', 'two', 'two', 'four', 'antenna']),
+    hornLen: range(0.7, 1.5),
+    spikes: r() < 0.45,
+    pads: king || r() < 0.4,
+    belt: r() < 0.4,
+    tail: r() < 0.35,
+    armL: range(0.85, 1.25),
+    fist: pick(['ball', 'box', 'spike']),
+    hue: range(-0.08, 0.08), light: range(-0.08, 0.1),
+  };
+  // 招式數值小幅浮動（±15% 左右），讓同種 Boss 打起來也不一樣
+  const mods = { speed: range(0.85, 1.2), jump: range(0.8, 1.2), summon: range(0.8, 1.2), summonN: Math.round(range(-2, 3)), chargeAt: range(-26, -18) };
+  return { name: BOSS_TITLES[area][i % 10] + KIND_NOUN[kind], look, mods };
+}
+
+export const LEVELS = Array.from({ length: LEVEL_COUNT }, (_, i) => {
+  const L = {
+    ...makeLevel({ name: `第 ${i + 1} 關`, ...(HANDMADE[i] || genLevel(i)) }),
+    theme: THEMES[Math.floor(i / 10) % THEMES.length],
+    bossLevel: i % 10 === 9,
+  };
+  const boss = L.events.find(e => e.type === 'boss');
+  Object.assign(boss, bossIdentity(i, boss.kind));
+  L.bossName = boss.name;
+  return L;
+});

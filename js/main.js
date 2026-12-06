@@ -87,9 +87,8 @@ function renderMenu() {
       const L = LEVELS[i];
       const b = document.createElement('button');
       const locked = i >= save.unlocked;
-      const boss = L.events.find(e => e.type === 'boss');
       b.innerHTML = locked ? '🔒' : `${i + 1}${L.bossLevel ? '<small>👑</small>' : ''}`;
-      b.title = `${L.name}　Boss：${BOSS_NAMES[boss.kind]}`;
+      b.title = `${L.name}　Boss：${L.bossName}`;
       if (i === save.unlocked - 1) b.classList.add('next');
       if (L.bossLevel) b.classList.add('king');
       b.disabled = locked;
@@ -134,8 +133,7 @@ function startLevel(i) {
   paused = false;
   show('menu', false); show('result', false); show('pause', false);
   show('hud', true);
-  const boss = LEVELS[i].events.find(e => e.type === 'boss');
-  $('hud-level').textContent = `${LEVELS[i].name}・${BOSS_NAMES[boss.kind]}`;
+  $('hud-level').textContent = `${LEVELS[i].name}・${LEVELS[i].bossName}`;
   game.startLevel(i, save.up);
 }
 
