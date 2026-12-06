@@ -618,7 +618,7 @@ export class Game {
       // 靠近時朝軍團包抄
       if (e.z > C.ENCIRCLE_Z && units.length) {
         const tx = this.centerX + e.ox * R * 0.8;
-        e.x += clamp(tx - e.x, -2.6 * dt, 2.6 * dt);
+        e.x = clamp(e.x + clamp(tx - e.x, -2.6 * dt, 2.6 * dt), -C.TRACK_HALF + 0.25, C.TRACK_HALF - 0.25);
       }
       // 撞上我方：一換一（大個子 3 換 1）
       if (e.z > -R - 1.5 && units.length) {
@@ -795,11 +795,17 @@ export class Game {
     const iv = this.fireInterval();
     const dmg = this.bulletDmg();
     const k = Math.min(1, dt * 10);
+    const lim = C.TRACK_HALF - 0.22;
+    const R = C.SLOT_SPACING * Math.sqrt(Math.max(1, this.units.length));
+    const side = Math.sign(this.centerX) || 1;
+    const squeeze = clamp((lim - Math.abs(this.centerX)) / R, 0.1, 1);
     let fired = false;
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
       const s = SLOTS[i];
-      u.x += (this.centerX + s[0] - u.x) * k;
+      // 靠近護欄那一側的陣型被壓扁，整團都留在路上
+      const ox = Math.sign(s[0]) === side ? s[0] * squeeze : s[0];
+      u.x += (this.centerX + ox - u.x) * k;
       u.z += (s[1] - u.z) * k;
       if (this.ended) continue;
       u.cd -= dt;
