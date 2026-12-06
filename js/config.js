@@ -3,7 +3,7 @@
 export const TRACK_HALF = 3.4;        // 跑道半寬（x 方向）
 export const SPAWN_Z = -90;           // 物件從多遠的地方出現
 export const BULLET_SPEED = 32;
-export const BULLET_RANGE = -80;      // 子彈飛到這裡就消失
+export const BULLET_RANGE = -28;      // 子彈射程：飛到這裡就消失（敵人要走近才打得到）
 export const BULLET_CAP = 600;        // 全場子彈上限，超過就把傷害併到現有子彈
 export const SQUAD_CAP = 50;          // 軍團人數上限，超過換算成 ATK
 export const OVERFLOW_ATK = 0.01;     // 超過上限時每多 1 人 +1% ATK
@@ -80,29 +80,29 @@ function makeLevel(o) {
 export const LEVELS = [
   makeLevel({
     name: '第 1 關', scroll: 7, gruntHp: 2,
-    cycles: 5, cycle: 9, wave: 6, grow: 3,
+    cycles: 5, cycle: 9, wave: 8, grow: 4,
     bigFrom: 2, bigHp: 14, bigGrow: 3,
     gates: [['add5', 'sub5'], ['div2', 'add5'], ['add10', 'x2'], ['x2', 'sub5'], ['add5', 'x2'], ['div2', 'add10'], ['x3', 'add10'], ['sub5', 'x2'], ['add10', 'div2'], ['x2', 'x3']],
     chests: [{ hp: 16, buff: 'atk' }, { hp: 35, buff: 'rate' }, { hp: 60, buff: 'spread' }],
-    boss: { kind: 'charge', hp: 3500, scale: 1 },
-    bossAdds: 6,
+    boss: { kind: 'charge', hp: 2200, scale: 1 },
+    bossAdds: 14,
   }),
   makeLevel({
     name: '第 2 關', scroll: 7.5, gruntHp: 3,
-    cycles: 6, cycle: 9, wave: 8, grow: 3,
+    cycles: 6, cycle: 9, wave: 14, grow: 5,
     bigFrom: 1, bigHp: 20, bigGrow: 5,
     gates: [['sub5', 'add5'], ['add5', 'div2'], ['x2', 'add10'], ['sub5', 'x2'], ['div2', 'add10'], ['x2', 'sub5'], ['add10', 'x3'], ['div2', 'x2'], ['sub5', 'add10'], ['x3', 'div2'], ['add10', 'x2'], ['div2', 'sub5']],
     chests: [{ hp: 30, buff: 'atk' }, { hp: 60, buff: 'pierce' }, { hp: 100, buff: 'atk' }],
-    boss: { kind: 'jump', hp: 9000, scale: 1.2 },
-    bossAdds: 8,
+    boss: { kind: 'jump', hp: 5500, scale: 1.2 },
+    bossAdds: 18,
   }),
   makeLevel({
     name: '第 3 關', scroll: 8, gruntHp: 4,
-    cycles: 6, cycle: 9, wave: 8, grow: 4,
+    cycles: 6, cycle: 9, wave: 16, grow: 6,
     bigFrom: 1, bigHp: 30, bigGrow: 6,
     gates: [['add5', 'div2'], ['sub5', 'add5'], ['add10', 'sub5'], ['div2', 'x2'], ['x2', 'sub5'], ['div2', 'add10'], ['sub5', 'x3'], ['x2', 'div2'], ['add10', 'sub5'], ['div2', 'x2'], ['x3', 'sub5'], ['sub5', 'div2']],
     chests: [{ hp: 45, buff: 'rate' }, { hp: 90, buff: 'spread' }, { hp: 150, buff: 'atk' }],
-    boss: { kind: 'both', hp: 18000, scale: 1.4 },
-    bossAdds: 10,
+    boss: { kind: 'both', hp: 11000, scale: 1.4 },
+    bossAdds: 22,
   }),
 ];

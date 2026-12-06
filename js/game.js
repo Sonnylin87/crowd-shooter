@@ -484,7 +484,7 @@ export class Game {
     this.bossGroup.scale.setScalar(s);
     this.bossGroup.rotation.set(0, 0, 0);
     this.boss = {
-      kind: e.kind, x: 0, y: 0, z: -72, hp: e.hp, maxHp: e.hp, scale: s, r: 1.25 * s,
+      kind: e.kind, x: 0, y: 0, z: -60, hp: e.hp, maxHp: e.hp, scale: s, r: 1.25 * s,
       state: 'walk', timer: 0, jumpT: 3, summonT: 5, flash: 0, speed: 3.2, dying: 0,
       label: this.makeLabel('boss', `<div class="name">${C.BOSS_NAMES[e.kind]}</div><div class="hp"><i></i></div>`),
     };
@@ -820,7 +820,8 @@ export class Game {
     const base = this.running ? this.bulletDmg() : 1;
     let n = 0;
     for (const b of this.bullets) {
-      const sc = Math.min(2.4, Math.sqrt(b.dmg / base)) * (1 + 0.25 * Math.min(3, this.buff?.atk || 0));
+      const fade = Math.min(1, Math.max(0.15, (b.z - C.BULLET_RANGE) / 5));   // 快到射程盡頭時縮小
+      const sc = Math.min(2.4, Math.sqrt(b.dmg / base)) * (1 + 0.25 * Math.min(3, this.buff?.atk || 0)) * fade;
       dummy.position.set(b.x, 0.5, b.z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(sc, sc, sc * 1.8);
