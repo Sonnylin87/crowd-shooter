@@ -3,15 +3,18 @@
 export const TRACK_HALF = 3.4;        // 跑道半寬（x 方向）
 export const SPAWN_Z = -90;           // 物件從多遠的地方出現
 export const BULLET_SPEED = 32;
-export const BULLET_RANGE = -28;      // 子彈射程：飛到這裡就消失（敵人要走近才打得到）
-export const BULLET_CAP = 600;        // 全場子彈上限，超過就把傷害併到現有子彈
+export const BULLET_RANGE = -18;      // 子彈射程：飛到這裡就消失（敵人要走很近才打得到，畫面才會塞滿）
+export const BOSS_RANGE = -28;        // Boss 出場後的射程
+export const ENCIRCLE_Z = -12;        // 敵人走到這裡才開始往軍團包抄，之前保持鋪滿整條路
+export const GRUNT_HP_MULT = 0.7;     // 射程縮短後敵人會衝到很近，小兵血量打折補回來（用 tools/sim.js 調）
+export const BULLET_CAP = 2400;       // 全場子彈上限，超過就把傷害併到現有子彈
 // 人海倍率：敵我人數都 ×CROWD，每人傷害與小兵血量 ÷CROWD，所以難度跟原本一樣、畫面更滿
-export const CROWD = 3;
+export const CROWD = 6;
 export const SQUAD_CAP = 50 * CROWD;  // 軍團人數上限，超過換算成 ATK
 export const OVERFLOW_ATK = 0.01 / CROWD;   // 超過上限時每多 1 人加的 ATK
 export const BASE_FIRE_INTERVAL = 0.4;
 export const SLOT_SPACING = 0.33 / Math.sqrt(CROWD);   // 費馬螺旋陣型的間距（人多就排密一點）
-export const PERSON_SCALE = 0.72;     // 小人的繪製大小（人多所以縮小）
+export const PERSON_SCALE = 0.6;      // 小人的繪製大小（人多所以縮小）
 
 // 加人門：軍團走過哪一邊，就依那扇門改變人數
 export const GATE_OPS = {
@@ -86,7 +89,7 @@ function makeLevel(o) {
     ev.push({ t: t + 3, type: 'grunts', n: o.bossAdds * CROWD, x: k % 2 ? 1 : -1 });
   }
   ev.sort((a, b) => a.t - b.t);
-  return { name: o.name, scroll: o.scroll, gruntHp: o.gruntHp / CROWD, bossT, events: ev };
+  return { name: o.name, scroll: o.scroll, gruntHp: o.gruntHp * GRUNT_HP_MULT / CROWD, bossT, events: ev };
 }
 
 // 每 10 關換一個場景配色

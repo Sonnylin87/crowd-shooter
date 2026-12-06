@@ -9,7 +9,7 @@ const COL = {
   white: new THREE.Color(0xffffff),
   gray: new THREE.Color(0x7d828c),
 };
-const PEOPLE_CAP = 2600;
+const PEOPLE_CAP = 6000;
 const DECO_N = 70;          // 兩旁裝飾物數量
 const DECO_FAR = -115, DECO_NEAR = 10;
 const tmpCol = new THREE.Color();
@@ -17,8 +17,10 @@ const dummy = new THREE.Object3D();
 const v3 = new THREE.Vector3();
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
-// 子彈碰撞用的 x 分格（格寬要大於最大敵人半徑 0.55）
+// 子彈碰撞用的格子：x 方向 1.2、z 方向 1.5（都大於最大敵人半徑 0.55），子彈只查附近格子
 const BUCKET_W = 1.2, BUCKET_OFF = C.TRACK_HALF + 1.2, BUCKET_N = Math.ceil((C.TRACK_HALF * 2 + 2.4) / BUCKET_W);
+const ZCELL = 1.5, ZOFF = 105, ZN = Math.ceil((ZOFF + 10) / ZCELL);
+const zCell = z => clamp(Math.floor((z + ZOFF) / ZCELL), 0, ZN - 1);
 
 // 費馬螺旋：第 i 個小兵相對於軍團中心的位置
 const SLOTS = [];
@@ -48,8 +50,8 @@ export class Game {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x141824);
-    this.scene.fog = new THREE.Fog(0x141824, 45, 100);
+    this.scene.background = new THREE.Color(C.THEMES[0].bg);
+    this.scene.fog = new THREE.Fog(C.THEMES[0].bg, 45, 100);
     this.camera = new THREE.PerspectiveCamera(60, 9 / 16, 0.1, 200);
     this.camBase = new THREE.Vector3(0, 14.5, 10.5);
     this.camLook = new THREE.Vector3(0, 0, -9);
@@ -78,7 +80,7 @@ export class Game {
     const H = C.TRACK_HALF;
 
     // 地面
-    this.groundMat = new THREE.MeshLambertMaterial({ color: 0x0e111a });
+    this.groundMat = new THREE.MeshLambertMaterial({ color: C.THEMES[0].ground });
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 240), this.groundMat);
     ground.rotation.x = -Math.PI / 2; ground.position.set(0, -0.02, -60);
     S.add(ground);
@@ -106,6 +108,7 @@ export class Game {
 
     // 兩旁的裝飾物（每種一個 InstancedMesh，只顯示這個場景用的那種），跟跑道一起往後捲動
     this.buildDeco();
+    this.layoutDeco(C.THEMES[0]);   // 主選單背後也是亮的
 
     // 所有小兵（我方、敵方、屍體）共用一個 InstancedMesh
     const body = new THREE.CapsuleGeometry(0.16, 0.28, 3, 8); body.translate(0, 0.32, 0);
@@ -367,6 +370,8 @@ export class Game {
   newUnit(x, z) {
     return { x, z, cd: Math.random() * this.fireInterval(), phase: Math.random() * 6.28 };
   }
+  // 打 Boss 時射程變長（Boss 很大，遠遠就打得到）；平常要等小兵走近
+  bulletRange() { return this.boss && this.boss.hp > 0 ? C.BOSS_RANGE : C.BULLET_RANGE; }
   fireInterval() { return this.baseInterval / (1 + 0.3 * this.buff.rate); }
   bulletDmg() { return this.baseDmg * (1 + 0.5 * this.buff.atk) * (1 + this.overflow); }
   squadR() { return C.SLOT_SPACING * Math.sqrt(Math.max(1, this.units.length)) + 0.3; }
@@ -546,7 +551,7 @@ export class Game {
 
   // 一整排鋪滿跑道寬度的敵人牆（人多時往後疊很多排），x 決定哪一邊比較厚
   spawnWall(n, x, z) {
-    const W = C.TRACK_HALF - 0.3, gap = 0.42;
+    const W = C.TRACK_HALF - 0.25, gap = 0.3;
     const cols = Math.floor(W * 2 / gap) + 1;
     for (let i = 0; i < n; i++) {
       const row = Math.floor(i / cols);
@@ -601,7 +606,7 @@ export class Game {
       e.z += (sp + e.walk) * dt;
       e.flash -= dt;
       // 靠近時朝軍團包抄
-      if (e.z > -28 && units.length) {
+      if (e.z > C.ENCIRCLE_Z && units.length) {
         const tx = this.centerX + e.ox * R * 0.8;
         e.x += clamp(tx - e.x, -2.6 * dt, 2.6 * dt);
       }
@@ -841,17 +846,18 @@ export class Game {
   // ------------------------------------------------ 子彈
   updateBullets(dt) {
     // 敵人很多，先依 x 分格，子彈只跟附近格子比對
-    const bk = this.buckets || (this.buckets = Array.from({ length: BUCKET_N }, () => []));
-    for (const q of bk) q.length = 0;
-    for (const e of this.enemies) if (!e.dead) bk[clamp(Math.floor((e.x + BUCKET_OFF) / BUCKET_W), 0, BUCKET_N - 1)].push(e);
+    const bk = this.buckets || (this.buckets = Array.from({ length: BUCKET_N * ZN }, () => []));
+    for (const q of bk) if (q.length) q.length = 0;
+    for (const e of this.enemies) if (!e.dead) bk[clamp(Math.floor((e.x + BUCKET_OFF) / BUCKET_W), 0, BUCKET_N - 1) * ZN + zCell(e.z)].push(e);
     const arr = this.bullets;
+    const range = this.bulletRange();
     let w = 0;
     for (let i = 0; i < arr.length; i++) {
       const b = arr[i];
       b.prevZ = b.z;
       b.x += b.vx * dt;
       b.z += b.vz * dt;
-      let alive = b.z > C.BULLET_RANGE && Math.abs(b.x) < C.TRACK_HALF + 0.3;
+      let alive = b.z > range && Math.abs(b.x) < C.TRACK_HALF + 0.3;
       if (alive) alive = this.bulletHits(b);
       if (alive) arr[w++] = b; else this.bulletPool.push(b);
     }
@@ -871,8 +877,10 @@ export class Game {
     }
     // 敵人（掃過整段位移，避免高速穿透）；只查子彈所在 x 格子附近的敵人
     const bi = Math.floor((b.x + BUCKET_OFF) / BUCKET_W);
-    for (let q = Math.max(0, bi - 1); q <= Math.min(this.buckets.length - 1, bi + 1); q++)
-    for (const e of this.buckets[q]) {
+    const z0 = zCell(b.z - 0.6), z1 = zCell(b.prevZ + 0.75);
+    for (let q = Math.max(0, bi - 1); q <= Math.min(BUCKET_N - 1, bi + 1); q++)
+    for (let zq = z0; zq <= z1; zq++)
+    for (const e of this.buckets[q * ZN + zq]) {
       if (e.dead || e === b.last) continue;
       const r = e.r;
       if (Math.abs(b.x - e.x) < r && e.z + r >= b.z && e.z - r <= b.prevZ + 0.15) {
@@ -990,9 +998,10 @@ export class Game {
     // 子彈
     const bm = this.bulletMesh;
     const base = this.running ? this.bulletDmg() : 1;
+    const range = this.bulletRange();
     let n = 0;
     for (const b of this.bullets) {
-      const fade = Math.min(1, Math.max(0.15, (b.z - C.BULLET_RANGE) / 5));   // 快到射程盡頭時縮小
+      const fade = Math.min(1, Math.max(0.15, (b.z - range) / 5));   // 快到射程盡頭時縮小
       const sc = Math.min(2.4, Math.sqrt(b.dmg / base)) * (1 + 0.25 * Math.min(3, this.buff?.atk || 0)) * fade;
       dummy.position.set(b.x, 0.5, b.z);
       dummy.rotation.set(0, 0, 0);
