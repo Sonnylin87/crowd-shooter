@@ -68,11 +68,14 @@ html, body {
 /* ---------- 畫面 ---------- */
 .screen {
   position: absolute; inset: 0;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
   gap: 12px; padding: 24px;
   background: rgba(8, 10, 18, .82);
   overflow-y: auto;
 }
+/* 置中，但內容太高時從頂端開始、可以捲動（不會把標題切掉） */
+.screen > :first-child { margin-top: auto; }
+.screen > :last-child { margin-bottom: auto; }
 h1 { font-size: 46px; color: #4da3ff; text-shadow: 0 4px 0 #0d3a7a; letter-spacing: 4px; }
 h2 { font-size: 36px; }
 h3 { margin-top: 8px; color: #aab4c8; font-size: 16px; }
