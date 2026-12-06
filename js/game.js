@@ -1,0 +1,864 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import * as C from './config.js';
+import { sfx, vibrate } from './audio.js';
+
+const COL = {
+  ally: new THREE.Color(0x2f7bff),
+  enemy: new THREE.Color(0xe53935),
+  white: new THREE.Color(0xffffff),
+  gray: new THREE.Color(0x7d828c),
+};
+const PEOPLE_CAP = 900;
+const tmpCol = new THREE.Color();
+const dummy = new THREE.Object3D();
+const v3 = new THREE.Vector3();
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// 費馬螺旋：第 i 個小兵相對於軍團中心的位置
+const SLOTS = [];
+for (let i = 0; i < C.SQUAD_CAP + 5; i++) {
+  const r = C.SLOT_SPACING * Math.sqrt(i + 0.5);
+  const a = i * 2.399963;
+  SLOTS.push([Math.cos(a) * r, Math.sin(a) * r * 0.85]);
+}
+
+function canvasTexture(w, h, draw) {
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  draw(cv.getContext('2d'), w, h);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+export class Game {
+  constructor(canvas, labelLayer, hooks) {
+    this.canvas = canvas;
+    this.labelLayer = labelLayer;
+    this.hooks = hooks;
+    this.width = 1; this.height = 1;
+
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x141824);
+    this.scene.fog = new THREE.Fog(0x141824, 45, 100);
+    this.camera = new THREE.PerspectiveCamera(60, 9 / 16, 0.1, 200);
+    this.camBase = new THREE.Vector3(0, 14.5, 10.5);
+    this.camLook = new THREE.Vector3(0, 0, -9);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x3a4260, 1.2));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+    sun.position.set(4, 12, 8);
+    this.scene.add(sun);
+
+    // 遊戲狀態
+    this.units = []; this.enemies = []; this.bullets = []; this.bulletPool = [];
+    this.gates = []; this.chests = []; this.corpses = [];
+    this.boss = null;
+    this.running = false;
+    this.time = 0;
+    this.shake = 0;
+    this.centerX = 0; this.targetX = 0;
+    this.gateId = 0;
+    this.mergeI = 0;
+
+    this.buildWorld();
+  }
+
+  // ======================================================== 場景建置
+  buildWorld() {
+    const S = this.scene;
+    const H = C.TRACK_HALF;
+
+    // 地面
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 240), new THREE.MeshLambertMaterial({ color: 0x0e111a }));
+    ground.rotation.x = -Math.PI / 2; ground.position.set(0, -0.02, -60);
+    S.add(ground);
+
+    // 跑道（貼圖會捲動，讓人感覺在前進）
+    this.trackTex = canvasTexture(128, 128, (g, w, h) => {
+      g.fillStyle = '#3a4258'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#434c64'; g.fillRect(0, 0, w, 10);
+      g.fillStyle = '#4e5874'; g.fillRect(w / 2 - 3, 40, 6, 48);
+    });
+    this.trackTex.wrapS = this.trackTex.wrapT = THREE.RepeatWrapping;
+    this.trackTile = 4;
+    this.trackTex.repeat.set(1, 200 / this.trackTile);
+    const track = new THREE.Mesh(new THREE.PlaneGeometry(H * 2, 200), new THREE.MeshLambertMaterial({ map: this.trackTex }));
+    track.rotation.x = -Math.PI / 2; track.position.set(0, 0, -90);
+    S.add(track);
+
+    // 護欄
+    const railMat = new THREE.MeshLambertMaterial({ color: 0x8b93a8 });
+    for (const sx of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.35, 200), railMat);
+      rail.position.set(sx * (H + 0.12), 0.17, -90);
+      S.add(rail);
+    }
+
+    // 所有小兵（我方、敵方、屍體）共用一個 InstancedMesh
+    const body = new THREE.CapsuleGeometry(0.16, 0.28, 3, 8); body.translate(0, 0.32, 0);
+    const head = new THREE.SphereGeometry(0.14, 10, 8); head.translate(0, 0.7, 0);
+    const person = mergeGeometries([body, head]);
+    this.people = new THREE.InstancedMesh(person, new THREE.MeshLambertMaterial({ color: 0xffffff }), PEOPLE_CAP);
+    this.people.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.people.setColorAt(0, COL.ally);
+    this.people.count = 0;
+    this.people.frustumCulled = false;
+    S.add(this.people);
+
+    // 子彈
+    this.bulletMat = new THREE.MeshBasicMaterial({ color: 0xffd23f });
+    this.bulletMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.09, 6, 4), this.bulletMat, C.BULLET_CAP + 50);
+    this.bulletMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.bulletMesh.count = 0;
+    this.bulletMesh.frustumCulled = false;
+    S.add(this.bulletMesh);
+
+    // 軍團腳下的金色光環（拿到增益後出現）
+    this.ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 48),
+      new THREE.MeshBasicMaterial({ color: 0xffc83d, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
+    this.ring.rotation.x = -Math.PI / 2; this.ring.position.y = 0.04; this.ring.visible = false;
+    S.add(this.ring);
+
+    // Boss 跳躍預警圈
+    this.warn = new THREE.Mesh(new THREE.CircleGeometry(1, 40),
+      new THREE.MeshBasicMaterial({ color: 0xff2020, transparent: true, opacity: 0.35, depthWrite: false }));
+    this.warn.rotation.x = -Math.PI / 2; this.warn.position.y = 0.05; this.warn.visible = false;
+    S.add(this.warn);
+
+    // Boss 模型
+    this.bossMat = new THREE.MeshLambertMaterial({ color: 0xc62828, emissive: 0x000000 });
+    const darkMat = new THREE.MeshLambertMaterial({ color: 0x7a1414 });
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfff27a });
+    const bg = new THREE.Group();
+    const bBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.9, 1.2, 4, 12), this.bossMat); bBody.position.y = 1.5;
+    const bHead = new THREE.Mesh(new THREE.SphereGeometry(0.62, 14, 10), this.bossMat); bHead.position.y = 3.0;
+    bg.add(bBody, bHead);
+    for (const sx of [-1, 1]) {
+      const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 1.1, 3, 8), this.bossMat);
+      arm.position.set(sx * 1.2, 1.7, 0); arm.rotation.z = sx * 0.25;
+      const fist = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), darkMat);
+      fist.position.set(sx * 1.38, 0.95, 0);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), eyeMat);
+      eye.position.set(sx * 0.22, 3.08, 0.55);
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.5, 8), darkMat);
+      horn.position.set(sx * 0.38, 3.55, 0); horn.rotation.z = -sx * 0.4;
+      bg.add(arm, fist, eye, horn);
+    }
+    bg.rotation.y = 0; // 面向鏡頭（+z）
+    bg.visible = false;
+    S.add(bg);
+    this.bossGroup = bg;
+
+    // 門的材質依種類快取
+    this.gateMats = {};
+    this.gatePostMat = new THREE.MeshLambertMaterial({ color: 0xdfe6f5 });
+    this.chestMat = new THREE.MeshLambertMaterial({ color: 0xd9a520, emissive: 0x000000 });
+    this.chestBandMat = new THREE.MeshLambertMaterial({ color: 0x8a5a12 });
+  }
+
+  gateMaterial(op) {
+    if (this.gateMats[op]) return this.gateMats[op];
+    const info = C.GATE_OPS[op];
+    const tex = canvasTexture(256, 140, (g, w, h) => {
+      g.fillStyle = info.good ? 'rgba(60,150,255,0.45)' : 'rgba(255,60,60,0.45)';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = info.good ? 'rgba(160,210,255,0.95)' : 'rgba(255,170,170,0.95)';
+      g.lineWidth = 8; g.strokeRect(4, 4, w - 8, h - 8);
+      g.fillStyle = '#fff';
+      g.font = `900 ${info.label.length > 3 ? 46 : 80}px sans-serif`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 6;
+      g.fillText(info.label, w / 2, h / 2 + 4);
+    });
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    this.gateMats[op] = mat;
+    return mat;
+  }
+
+  resize(w, h) {
+    this.width = w; this.height = h;
+    this.renderer.setSize(w, h, false);
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    // 比 9:16 更窄的手機：維持水平視野，跑道才不會被切掉
+    const baseV = 60 * Math.PI / 180;
+    const hHalf = Math.atan(Math.tan(baseV / 2) * (9 / 16));
+    this.camera.fov = aspect < 9 / 16 ? 2 * Math.atan(Math.tan(hHalf) / aspect) * 180 / Math.PI : 60;
+    this.camera.updateProjectionMatrix();
+  }
+
+  // ======================================================== 關卡流程
+  clear() {
+    for (const g of this.gates) this.scene.remove(g.mesh);
+    for (const c of this.chests) this.scene.remove(c.mesh);
+    this.bulletPool.push(...this.bullets);
+    this.units.length = 0; this.enemies.length = 0; this.bullets.length = 0;
+    this.gates.length = 0; this.chests.length = 0; this.corpses.length = 0;
+    this.labelLayer.innerHTML = '';
+    this.boss = null;
+    this.bossGroup.visible = false;
+    this.bossGroup.rotation.set(0, 0, 0);
+    this.warn.visible = false;
+    this.ring.visible = false;
+  }
+
+  startLevel(idx, up) {
+    this.clear();
+    const L = C.LEVELS[idx];
+    this.L = L;
+    this.levelIdx = idx;
+    this.t = 0; this.evI = 0; this.kills = 0;
+    this.baseDmg = 1 + 0.1 * up.atk;
+    this.baseInterval = C.BASE_FIRE_INTERVAL / (1 + 0.08 * up.rate);
+    this.buff = { atk: 0, rate: 0, pierce: 0, spread: 0 };
+    this.overflow = 0;
+    this.centerX = 0; this.targetX = 0;
+    const n = Math.min(3 + up.count, C.SQUAD_CAP);
+    for (let i = 0; i < n; i++) this.units.push(this.newUnit(SLOTS[i][0], SLOTS[i][1]));
+    this.ended = false; this.win = false; this.endTimer = 0;
+    this.running = true;
+  }
+
+  newUnit(x, z) {
+    return { x, z, cd: Math.random() * this.fireInterval(), phase: Math.random() * 6.28 };
+  }
+  fireInterval() { return this.baseInterval / (1 + 0.3 * this.buff.rate); }
+  bulletDmg() { return this.baseDmg * (1 + 0.5 * this.buff.atk) * (1 + this.overflow); }
+  squadR() { return C.SLOT_SPACING * Math.sqrt(Math.max(1, this.units.length)) + 0.3; }
+
+  setTarget(x) { this.targetX = clamp(x, -C.TRACK_HALF + 0.4, C.TRACK_HALF - 0.4); }
+
+  finish(win) {
+    if (this.ended) return;
+    this.ended = true;
+    this.win = win;
+    this.endTimer = win ? 1.8 : 1.3;
+    const L = this.L;
+    let progress = 1;
+    if (!win) {
+      progress = Math.min(1, this.t / L.bossT) * 0.8;
+      if (this.boss) progress += 0.2 * (1 - this.boss.hp / this.boss.maxHp);
+    }
+    const R = C.REWARD;
+    const coins = Math.round((R.base + R.perLevel * this.levelIdx) * (win ? 1 : R.failRatio * progress) + this.kills * R.perKill);
+    this.result = { coins, kills: this.kills, progress };
+    if (win) sfx.win(); else sfx.fail();
+  }
+
+  // ======================================================== 每一幀
+  update(dt) {
+    this.time += dt;
+    if (!this.running) return;
+    const sp = this.L.scroll;
+    this.t += dt;
+
+    if (!this.ended) {
+      const ev = this.L.events;
+      while (this.evI < ev.length && ev[this.evI].t <= this.t) this.spawnEvent(ev[this.evI++]);
+    }
+
+    this.trackTex.offset.y += sp * dt / this.trackTile;
+
+    this.centerX += (this.targetX - this.centerX) * Math.min(1, dt * 12);
+
+    // 先移動場景物件，再移動子彈並判定碰撞
+    this.updateGates(dt, sp);
+    this.updateChests(dt, sp);
+    this.updateEnemies(dt, sp);
+    this.updateBoss(dt);
+    this.updateUnits(dt);
+    this.updateBullets(dt);
+    this.updateCorpses(dt);
+    this.shake = Math.max(0, this.shake - dt * 1.5);
+
+    if (!this.ended && this.units.length === 0) this.finish(false);
+    if (this.ended) {
+      this.endTimer -= dt;
+      if (this.endTimer <= 0) {
+        this.running = false;
+        this.hooks.end(this.win, this.result);
+      }
+    }
+
+    const b = this.boss;
+    this.hooks.hud({
+      units: this.units.length,
+      boss: !!b,
+      progress: b ? b.hp / b.maxHp : Math.min(1, this.t / this.L.bossT),
+    });
+  }
+
+  spawnEvent(e) {
+    const H = C.TRACK_HALF - 0.1;
+    switch (e.type) {
+      case 'gate':
+        this.spawnGate(e.left, -H, -0.1);
+        this.spawnGate(e.right, 0.1, H);
+        break;
+      case 'grunts': this.spawnGroup(e.n, e.x, C.SPAWN_Z); break;
+      case 'big': this.spawnEnemy('big', e.x, C.SPAWN_Z, e.hp); break;
+      case 'chest': this.spawnChest(e); break;
+      case 'boss': this.spawnBoss(e); break;
+    }
+  }
+
+  // ------------------------------------------------ 門
+  spawnGate(op, x0, x1) {
+    const w = x1 - x0;
+    const mesh = new THREE.Group();
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(w, 2), this.gateMaterial(op));
+    panel.position.y = 1.15;
+    mesh.add(panel);
+    for (const px of [x0, x1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.3, 0.12), this.gatePostMat);
+      post.position.set(px - (x0 + x1) / 2, 1.15, 0);
+      mesh.add(post);
+    }
+    mesh.position.set((x0 + x1) / 2, 0, C.SPAWN_Z);
+    this.scene.add(mesh);
+    this.gates.push({ id: ++this.gateId, op, x0, x1, z: C.SPAWN_Z, prevZ: C.SPAWN_Z, mesh, panel, flash: 0, used: false });
+  }
+
+  updateGates(dt, sp) {
+    for (let i = this.gates.length - 1; i >= 0; i--) {
+      const g = this.gates[i];
+      g.prevZ = g.z;
+      g.z += sp * dt;
+      g.mesh.position.z = g.z;
+      g.flash -= dt;
+      g.panel.scale.y = g.flash > 0 ? 1.1 : 1;
+      // 門經過軍團時，中心在哪一邊就吃哪一扇門
+      if (!g.used && g.prevZ < 0 && g.z >= 0) {
+        g.used = true;
+        const inside = g.x1 <= 0 ? this.centerX < 0 : this.centerX >= 0;
+        if (inside && !this.ended && this.units.length) this.applyGate(g);
+      }
+      if (g.z > 8) {
+        this.scene.remove(g.mesh);
+        g.panel.geometry.dispose();
+        this.gates.splice(i, 1);
+      }
+    }
+  }
+
+  // ------------------------------------------------ 寶箱
+  spawnChest(e) {
+    const mesh = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 0.8), this.chestMat);
+    const band = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.14, 0.84), this.chestBandMat);
+    band.position.y = 0.12;
+    mesh.add(box, band);
+    mesh.position.set(e.x, 0.42, C.SPAWN_Z);
+    this.scene.add(mesh);
+    const label = this.makeLabel('chest');
+    this.chests.push({ x: e.x, z: C.SPAWN_Z, hp: e.hp, buff: e.buff, mesh, label, flash: 0, shown: -1 });
+  }
+
+  updateChests(dt, sp) {
+    for (let i = this.chests.length - 1; i >= 0; i--) {
+      const c = this.chests[i];
+      c.z += sp * dt;
+      c.mesh.position.z = c.z;
+      c.flash -= dt;
+      const s = c.flash > 0 ? 1.08 : 1;
+      c.mesh.scale.set(s, s, s);
+      if (c.hp <= 0 || c.z > 6) {
+        this.scene.remove(c.mesh);
+        c.label.remove();
+        this.chests.splice(i, 1);
+      }
+    }
+    this.chestMat.emissive.setHex(this.chests.some(c => c.flash > 0) ? 0x553300 : 0x000000);
+  }
+
+  openChest(c) {
+    this.buff[c.buff]++;
+    for (const u of this.units) u.cd = Math.min(u.cd, this.fireInterval());
+    const info = C.BUFFS[c.buff];
+    this.floatAt(`${info.icon} ${info.label}`, this.centerX, 1.6, 0, 'gold');
+    this.floatAt('💥', c.x, 0.8, c.z, 'gold');
+    sfx.chest();
+    vibrate(40);
+    this.shake = Math.max(this.shake, 0.25);
+    // 碎片
+    for (let k = 0; k < 10; k++) {
+      this.corpses.push({
+        x: c.x, y: 0.4, z: c.z, vx: (Math.random() - 0.5) * 8, vy: 5 + Math.random() * 5, vz: (Math.random() - 0.5) * 6,
+        rot: 0, spin: (Math.random() - 0.5) * 20, t: 0, base: COL.white, scale: 0.6, life: 0.8, gold: true,
+      });
+    }
+  }
+
+  // ------------------------------------------------ 敵人
+  spawnGroup(n, x, z) {
+    const R = Math.sqrt(n) * 0.36;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * R;
+      this.spawnEnemy('grunt', clamp(x + Math.cos(a) * r, -C.TRACK_HALF + 0.3, C.TRACK_HALF - 0.3), z + Math.sin(a) * r);
+    }
+  }
+
+  spawnEnemy(kind, x, z, hp) {
+    const k = C.ENEMY[kind];
+    const e = {
+      kind, x, z, r: k.r, walk: k.walk * (0.9 + Math.random() * 0.2), lives: k.lives, scale: k.scale,
+      hp: hp ?? this.L.gruntHp, ox: Math.random() * 2 - 1, flash: 0, phase: Math.random() * 6.28, dead: false,
+      label: null, shown: -1,
+    };
+    e.maxHp = e.hp;
+    if (kind === 'big') e.label = this.makeLabel('big');
+    this.enemies.push(e);
+    return e;
+  }
+
+  killEnemy(e, push = 3) {
+    if (e.dead) return;
+    e.dead = true;
+    this.kills++;
+    if (e.label) { e.label.remove(); e.label = null; }
+    this.corpses.push({
+      x: e.x, y: 0, z: e.z, vx: (Math.random() - 0.5) * 3, vy: 4 + Math.random() * 3, vz: -push - Math.random() * 2,
+      rot: 0, spin: -6 - Math.random() * 6, t: 0, base: COL.enemy, scale: e.scale, life: 1.1,
+    });
+    sfx.kill();
+  }
+
+  killUnit(i, fromX = null, push = 4) {
+    const u = this.units.splice(i, 1)[0];
+    if (!u) return;
+    const dir = fromX === null ? (Math.random() - 0.5) : Math.sign(u.x - fromX || 1);
+    this.corpses.push({
+      x: u.x, y: 0, z: u.z, vx: dir * (1 + Math.random() * 3), vy: 4 + Math.random() * 4, vz: push * (0.6 + Math.random() * 0.6),
+      rot: 0, spin: 6 + Math.random() * 6, t: 0, base: COL.ally, scale: 1, life: 1.1,
+    });
+    sfx.lose();
+    vibrate(15);
+  }
+
+  updateEnemies(dt, sp) {
+    const R = this.squadR();
+    const units = this.units;
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      e.z += (sp + e.walk) * dt;
+      e.flash -= dt;
+      // 靠近時朝軍團包抄
+      if (e.z > -28 && units.length) {
+        const tx = this.centerX + e.ox * R * 0.8;
+        e.x += clamp(tx - e.x, -2.6 * dt, 2.6 * dt);
+      }
+      // 撞上我方：一換一（大個子 3 換 1）
+      if (e.z > -R - 1.5 && units.length) {
+        const rr = (e.r + 0.2) * (e.r + 0.2);
+        for (let i = units.length - 1; i >= 0; i--) {
+          const u = units[i];
+          const dx = u.x - e.x, dz = u.z - e.z;
+          if (dx * dx + dz * dz < rr) {
+            this.killUnit(i, e.x);
+            if (--e.lives <= 0) { this.killEnemy(e, 1); break; }
+          }
+        }
+      }
+      // 突破防線
+      if (!e.dead && e.z > 3) {
+        e.dead = true;
+        if (e.label) { e.label.remove(); e.label = null; }
+        if (units.length && !this.ended) {
+          this.killUnit(Math.floor(Math.random() * units.length));
+          this.floatAt('突破!', e.x, 1, 1, 'red');
+        }
+      }
+    }
+    if (this.enemies.some(e => e.dead)) this.enemies = this.enemies.filter(e => !e.dead);
+  }
+
+  // ------------------------------------------------ Boss
+  spawnBoss(e) {
+    const s = e.scale;
+    this.bossGroup.visible = true;
+    this.bossGroup.scale.setScalar(s);
+    this.bossGroup.rotation.set(0, 0, 0);
+    this.boss = {
+      kind: e.kind, x: 0, y: 0, z: -72, hp: e.hp, maxHp: e.hp, scale: s, r: 1.25 * s,
+      state: 'walk', timer: 0, jumpT: 3, summonT: 5, flash: 0, speed: 3.2, dying: 0,
+      label: this.makeLabel('boss', `<div class="name">${C.BOSS_NAMES[e.kind]}</div><div class="hp"><i></i></div>`),
+    };
+    this.boss.bar = this.boss.label.querySelector('i');
+    sfx.boss();
+    this.floatScreen('⚠ BOSS 來襲', 'huge');
+  }
+
+  updateBoss(dt) {
+    const b = this.boss;
+    if (!b) return;
+    const G = this.bossGroup;
+
+    if (b.dying > 0) {
+      b.dying -= dt;
+      b.y += dt * 6; b.z -= dt * 6;
+      G.rotation.x -= dt * 3;
+      G.position.set(b.x, b.y, b.z);
+      this.bossMat.emissive.setHex(0x888888);
+      if (b.dying <= 0) { G.visible = false; b.label.remove(); }
+      return;
+    }
+    if (b.hp <= 0) return;
+
+    b.flash -= dt;
+    const lim = C.TRACK_HALF - 0.6;
+    let squash = 1;
+    if (b.state === 'walk') {
+      const charging = (b.kind === 'charge' || b.kind === 'both') && b.z > -22;
+      const spd = charging ? 6 : b.speed;
+      if (b.z < -0.4) b.z += spd * dt;
+      b.x += clamp(this.centerX - b.x, -1.3 * dt, 1.3 * dt);
+      b.x = clamp(b.x, -lim, lim);
+      if (b.kind !== 'charge') {
+        b.jumpT -= dt;
+        if (b.jumpT <= 0 && b.z > -60 && b.z < -5) {
+          b.state = 'tele'; b.timer = 1.1;
+          b.sx = b.x; b.sz = b.z;
+          b.lx = clamp(this.centerX, -lim, lim);
+          b.lz = Math.min(b.z + 10, -1);
+          b.slamR = 2.4 * b.scale;
+          this.warn.visible = true;
+          this.warn.position.set(b.lx, 0.05, b.lz);
+          this.warn.scale.setScalar(b.slamR);
+        }
+      }
+      if (b.kind === 'both') {
+        b.summonT -= dt;
+        if (b.summonT <= 0) {
+          b.summonT = 7;
+          this.spawnGroup(8, b.x, b.z + 2.5);
+          this.floatAt('召喚!', b.x, 4.5, b.z, 'red');
+        }
+      }
+    } else if (b.state === 'tele') {
+      b.timer -= dt;
+      squash = 0.8 + 0.2 * Math.max(0, b.timer / 1.1);
+      this.warn.material.opacity = 0.25 + 0.25 * Math.abs(Math.sin(this.time * 14));
+      if (b.timer <= 0) { b.state = 'air'; b.timer = 0.55; }
+    } else if (b.state === 'air') {
+      b.timer -= dt;
+      const p = 1 - Math.max(0, b.timer) / 0.55;
+      b.x = lerp(b.sx, b.lx, p);
+      b.z = lerp(b.sz, b.lz, p);
+      b.y = Math.sin(Math.PI * p) * 5;
+      if (b.timer <= 0) {
+        b.y = 0; b.state = 'walk';
+        b.jumpT = b.kind === 'both' ? 3.5 : 4.5;
+        this.warn.visible = false;
+        this.slam(b.lx, b.lz, b.slamR);
+      }
+    }
+
+    // 身體碰到的小兵全部被撞飛
+    if (b.state !== 'air') {
+      const rr = (b.r + 0.25) * (b.r + 0.25);
+      for (let i = this.units.length - 1; i >= 0; i--) {
+        const u = this.units[i];
+        const dx = u.x - b.x, dz = u.z - b.z;
+        if (dx * dx + dz * dz < rr) this.killUnit(i, b.x, 9);
+      }
+    }
+
+    const walkBob = b.state === 'walk' ? Math.abs(Math.sin(this.time * 6)) * 0.15 : 0;
+    G.position.set(b.x, b.y + walkBob, b.z);
+    G.scale.set(b.scale, b.scale * squash, b.scale);
+    this.bossMat.emissive.setHex(b.flash > 0 ? 0x666666 : 0x000000);
+  }
+
+  slam(x, z, r) {
+    const rr = r * r;
+    for (let i = this.units.length - 1; i >= 0; i--) {
+      const u = this.units[i];
+      const dx = u.x - x, dz = u.z - z;
+      if (dx * dx + dz * dz < rr) this.killUnit(i, x, 8);
+    }
+    this.shake = 0.7;
+    sfx.thud();
+    vibrate(90);
+  }
+
+  damageBoss(dmg) {
+    const b = this.boss;
+    b.hp -= dmg;
+    b.flash = 0.05;
+    if (b.hp <= 0) {
+      b.hp = 0;
+      b.dying = 1.4;
+      this.warn.visible = false;
+      this.kills += 10;
+      sfx.chest(); sfx.thud();
+      vibrate(150);
+      this.shake = 0.8;
+      for (const e of this.enemies) this.killEnemy(e, 6);
+      this.floatScreen('勝利!', 'gold');
+      this.finish(true);
+    }
+  }
+
+  // ------------------------------------------------ 我方
+  updateUnits(dt) {
+    const iv = this.fireInterval();
+    const dmg = this.bulletDmg();
+    const k = Math.min(1, dt * 10);
+    let fired = false;
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      const s = SLOTS[i];
+      u.x += (this.centerX + s[0] - u.x) * k;
+      u.z += (s[1] - u.z) * k;
+      if (this.ended) continue;
+      u.cd -= dt;
+      if (u.cd <= 0) {
+        u.cd += iv;
+        if (u.cd < 0) u.cd = Math.random() * iv;
+        this.fire(u, dmg);
+        fired = true;
+      }
+    }
+    if (fired) sfx.shoot();
+  }
+
+  fire(u, dmg) {
+    const cnt = 1 + this.buff.spread;
+    for (let k = 0; k < cnt; k++) {
+      const a = (k - (cnt - 1) / 2) * 0.1;
+      this.addBullet(u.x, u.z - 0.4, Math.sin(a) * C.BULLET_SPEED, -Math.cos(a) * C.BULLET_SPEED, dmg, this.buff.pierce);
+    }
+  }
+
+  // 子彈滿了就把傷害併到現有子彈上，總火力不會損失
+  addBullet(x, z, vx, vz, dmg, pierce) {
+    if (this.bullets.length >= C.BULLET_CAP) {
+      const n = this.bullets.length;
+      this.bullets[(this.mergeI++) % n].dmg += dmg;
+      return;
+    }
+    const b = this.bulletPool.pop() || {};
+    b.x = x; b.z = z; b.prevZ = z; b.vx = vx; b.vz = vz;
+    b.dmg = dmg; b.pierce = pierce; b.last = null;
+    this.bullets.push(b);
+  }
+
+  // ------------------------------------------------ 加人門
+  applyGate(g) {
+    const op = C.GATE_OPS[g.op];
+    const n = this.units.length;
+    const target = Math.max(0, Math.round(op.apply(n)));
+    g.flash = 0.25;
+    if (target > n) {
+      const add = Math.min(target, C.SQUAD_CAP) - n;
+      for (let i = 0; i < add; i++) {
+        this.units.push(this.newUnit(this.centerX + (Math.random() - 0.5) * 1.5, -0.8 - Math.random() * 0.8));
+      }
+      const extra = target - n - add;   // 超過上限的部分換算 ATK
+      if (add > 0) this.floatAt(`+${add}`, this.centerX, 1.6, 0, 'plus');
+      if (extra > 0) {
+        this.overflow += extra * C.OVERFLOW_ATK;
+        this.floatAt(`ATK+${Math.round(extra * C.OVERFLOW_ATK * 100)}%`, this.centerX, 2.6, 0, 'gold');
+      }
+      sfx.join();
+      vibrate(30);
+    } else if (target < n) {
+      for (let i = n - 1; i >= target; i--) this.killUnit(i, this.centerX, 2);
+      this.floatAt(`-${n - target}`, this.centerX, 1.6, 0, 'red');
+    }
+  }
+
+  // ------------------------------------------------ 子彈
+  updateBullets(dt) {
+    const arr = this.bullets;
+    let w = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const b = arr[i];
+      b.prevZ = b.z;
+      b.x += b.vx * dt;
+      b.z += b.vz * dt;
+      let alive = b.z > C.BULLET_RANGE && Math.abs(b.x) < C.TRACK_HALF + 0.3;
+      if (alive) alive = this.bulletHits(b);
+      if (alive) arr[w++] = b; else this.bulletPool.push(b);
+    }
+    arr.length = w;
+  }
+
+  bulletHits(b) {
+    // 寶箱（會擋子彈）
+    for (const c of this.chests) {
+      if (c.hp <= 0) continue;
+      if (Math.abs(b.x - c.x) < 0.65 && c.z + 0.45 >= b.z && c.z - 0.45 <= b.prevZ) {
+        c.hp -= b.dmg;
+        c.flash = 0.06;
+        if (c.hp <= 0) this.openChest(c);
+        return false;
+      }
+    }
+    // 敵人（掃過整段位移，避免高速穿透）
+    for (const e of this.enemies) {
+      if (e.dead || e === b.last) continue;
+      const r = e.r;
+      if (Math.abs(b.x - e.x) < r && e.z + r >= b.z && e.z - r <= b.prevZ + 0.15) {
+        e.hp -= b.dmg;
+        e.flash = 0.07;
+        sfx.hit();
+        if (e.hp <= 0) this.killEnemy(e);
+        if (b.pierce > 0) { b.pierce--; b.last = e; continue; }
+        return false;
+      }
+    }
+    // Boss
+    const bo = this.boss;
+    if (bo && bo.hp > 0) {
+      const r = bo.r;
+      if (Math.abs(b.x - bo.x) < r && bo.z + r >= b.z && bo.z - r <= b.prevZ) {
+        this.damageBoss(b.dmg);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  updateCorpses(dt) {
+    for (let i = this.corpses.length - 1; i >= 0; i--) {
+      const c = this.corpses[i];
+      c.t += dt;
+      c.vy -= 22 * dt;
+      c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
+      if (c.y < 0) { c.y = 0; c.vy *= -0.3; c.vx *= 0.6; c.vz *= 0.6; }
+      c.rot += c.spin * dt;
+      if (c.t > c.life) this.corpses.splice(i, 1);
+    }
+  }
+
+  // ======================================================== 文字
+  makeLabel(cls, html = '') {
+    const el = document.createElement('div');
+    el.className = 'lbl ' + cls;
+    el.innerHTML = html;
+    el.style.display = 'none';
+    this.labelLayer.appendChild(el);
+    return el;
+  }
+
+  project(x, y, z) {
+    v3.set(x, y, z).project(this.camera);
+    return [(v3.x + 1) / 2 * this.width, (1 - v3.y) / 2 * this.height, v3.z < 1];
+  }
+
+  placeLabel(el, x, y, z) {
+    const [sx, sy, vis] = this.project(x, y, z);
+    if (!vis || z < -75) { el.style.display = 'none'; return; }
+    el.style.display = '';
+    el.style.left = sx + 'px';
+    el.style.top = sy + 'px';
+  }
+
+  floatAt(text, x, y, z, cls) {
+    const [sx, sy] = this.project(x, y, z);
+    this.floatEl(text, sx, sy, cls);
+  }
+  floatScreen(text, cls) { this.floatEl(text, this.width / 2, this.height * 0.35, cls); }
+  floatEl(text, sx, sy, cls) {
+    const el = document.createElement('div');
+    el.className = 'float ' + cls;
+    el.textContent = text;
+    el.style.left = sx + 'px';
+    el.style.top = sy + 'px';
+    el.addEventListener('animationend', () => el.remove());
+    this.labelLayer.appendChild(el);
+  }
+
+  // ======================================================== 畫面
+  render() {
+    // 鏡頭震動
+    const s = this.shake;
+    this.camera.position.set(
+      this.camBase.x + (Math.random() - 0.5) * s,
+      this.camBase.y + (Math.random() - 0.5) * s,
+      this.camBase.z);
+    this.camera.lookAt(this.camLook);
+    this.camera.updateMatrixWorld();
+
+    const m = this.people;
+    let k = 0;
+    const put = (x, y, z, rx, scale, col) => {
+      if (k >= PEOPLE_CAP) return;
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(rx, 0, 0);
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
+      m.setMatrixAt(k, dummy.matrix);
+      m.setColorAt(k, col);
+      k++;
+    };
+    const T = this.time;
+    for (const u of this.units) put(u.x, Math.abs(Math.sin(T * 12 + u.phase)) * 0.08, u.z, 0, 1, COL.ally);
+    for (const e of this.enemies) {
+      put(e.x, Math.abs(Math.sin(T * 11 + e.phase)) * 0.1 * e.scale, e.z, 0.15, e.scale, e.flash > 0 ? COL.white : COL.enemy);
+    }
+    for (const c of this.corpses) {
+      let col;
+      if (c.gold) col = tmpCol.setHex(0xffc83d);
+      else if (c.t < 0.1) col = COL.white;          // 受擊瞬間變白
+      else col = tmpCol.copy(c.base).lerp(COL.gray, Math.min(1, (c.t - 0.1) * 3));
+      const fade = c.t > c.life - 0.25 ? Math.max(0.01, (c.life - c.t) / 0.25) : 1;
+      put(c.x, c.y, c.z, c.rot, c.scale * fade, col);
+    }
+    m.count = k;
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+
+    // 子彈
+    const bm = this.bulletMesh;
+    const base = this.running ? this.bulletDmg() : 1;
+    let n = 0;
+    for (const b of this.bullets) {
+      const sc = Math.min(2.4, Math.sqrt(b.dmg / base)) * (1 + 0.25 * Math.min(3, this.buff?.atk || 0));
+      dummy.position.set(b.x, 0.5, b.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(sc, sc, sc * 1.8);
+      dummy.updateMatrix();
+      bm.setMatrixAt(n++, dummy.matrix);
+    }
+    bm.count = n;
+    bm.instanceMatrix.needsUpdate = true;
+    this.bulletMat.color.setHex(this.buff && this.buff.atk > 0 ? 0xff6a1a : 0xffd23f);
+
+    // 光環
+    const anyBuff = this.buff && (this.buff.atk + this.buff.rate + this.buff.pierce + this.buff.spread) > 0;
+    this.ring.visible = this.running && anyBuff && this.units.length > 0;
+    if (this.ring.visible) {
+      const R = this.squadR() + 0.2;
+      this.ring.position.set(this.centerX, 0.04, 0);
+      this.ring.scale.set(R, R, 1);
+      this.ring.rotation.z = T;
+    }
+
+    // 場景上的數字
+    for (const c of this.chests) {
+      const hp = Math.ceil(c.hp);
+      if (hp !== c.shown) { c.shown = hp; c.label.textContent = `${C.BUFFS[c.buff].icon} ${hp}`; }
+      this.placeLabel(c.label, c.x, 1.2, c.z);
+    }
+    for (const e of this.enemies) {
+      if (!e.label) continue;
+      const hp = Math.ceil(e.hp);
+      if (hp !== e.shown) { e.shown = hp; e.label.textContent = hp; }
+      this.placeLabel(e.label, e.x, 1.6, e.z);
+    }
+    const b = this.boss;
+    if (b && b.dying <= 0 && b.hp > 0) {
+      b.bar.style.width = (b.hp / b.maxHp * 100) + '%';
+      this.placeLabel(b.label, b.x, b.y + 4.4 * b.scale, b.z);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  }
+}
