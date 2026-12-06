@@ -9,12 +9,16 @@ const COL = {
   white: new THREE.Color(0xffffff),
   gray: new THREE.Color(0x7d828c),
 };
-const PEOPLE_CAP = 900;
+const PEOPLE_CAP = 2600;
+const DECO_N = 70;          // 兩旁裝飾物數量
+const DECO_FAR = -115, DECO_NEAR = 10;
 const tmpCol = new THREE.Color();
 const dummy = new THREE.Object3D();
 const v3 = new THREE.Vector3();
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
+// 子彈碰撞用的 x 分格（格寬要大於最大敵人半徑 0.55）
+const BUCKET_W = 1.2, BUCKET_OFF = C.TRACK_HALF + 1.2, BUCKET_N = Math.ceil((C.TRACK_HALF * 2 + 2.4) / BUCKET_W);
 
 // 費馬螺旋：第 i 個小兵相對於軍團中心的位置
 const SLOTS = [];
@@ -49,7 +53,7 @@ export class Game {
     this.camera = new THREE.PerspectiveCamera(60, 9 / 16, 0.1, 200);
     this.camBase = new THREE.Vector3(0, 14.5, 10.5);
     this.camLook = new THREE.Vector3(0, 0, -9);
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x3a4260, 1.2));
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f9a, 1.3));
     const sun = new THREE.DirectionalLight(0xffffff, 1.4);
     sun.position.set(4, 12, 8);
     this.scene.add(sun);
@@ -99,6 +103,9 @@ export class Game {
       rail.position.set(sx * (H + 0.12), 0.17, -90);
       S.add(rail);
     }
+
+    // 兩旁的裝飾物（每種一個 InstancedMesh，只顯示這個場景用的那種），跟跑道一起往後捲動
+    this.buildDeco();
 
     // 所有小兵（我方、敵方、屍體）共用一個 InstancedMesh
     const body = new THREE.CapsuleGeometry(0.16, 0.28, 3, 8); body.translate(0, 0.32, 0);
@@ -256,6 +263,80 @@ export class Game {
     }
   }
 
+  buildDeco() {
+    const paint = (g, hex) => {
+      const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) c.toArray(a, i * 3);
+      g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+      return g.index ? g.toNonIndexed() : g;
+    };
+    const trunk = new THREE.CylinderGeometry(0.15, 0.2, 0.8, 6); trunk.translate(0, 0.4, 0);
+    const leaf1 = new THREE.ConeGeometry(0.9, 1.6, 7); leaf1.translate(0, 1.5, 0);
+    const leaf2 = new THREE.ConeGeometry(0.65, 1.2, 7); leaf2.translate(0, 2.2, 0);
+    const box = new THREE.BoxGeometry(1, 1, 1); box.translate(0, 0.5, 0);
+    const roof = new THREE.BoxGeometry(1.06, 0.06, 1.06); roof.translate(0, 1, 0);
+    const rock = new THREE.DodecahedronGeometry(0.8, 0); rock.scale(1, 0.6, 1); rock.translate(0, 0.3, 0);
+    const crystal = new THREE.OctahedronGeometry(0.5, 0); crystal.scale(0.7, 2, 0.7); crystal.translate(0, 0.9, 0);
+    const geos = {
+      tree: mergeGeometries([paint(trunk, 0x8a5a3a), paint(leaf1, 0xffffff), paint(leaf2, 0xffffff)]),
+      building: mergeGeometries([paint(box, 0xffffff), paint(roof, 0xd8d8d8)]),
+      rock: paint(rock, 0xffffff),
+      crystal: paint(crystal, 0xffffff),
+    };
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, flatShading: true });
+    this.deco = {};
+    for (const [k, g] of Object.entries(geos)) {
+      const m = new THREE.InstancedMesh(g, mat, DECO_N);
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.frustumCulled = false;
+      m.visible = false;
+      this.scene.add(m);
+      this.deco[k] = m;
+    }
+    this.decoItems = [];
+  }
+
+  // 換場景時重新擺兩旁的裝飾
+  layoutDeco(th) {
+    for (const m of Object.values(this.deco)) m.visible = false;
+    const m = this.deco[th.deco];
+    m.visible = true;
+    const H = C.TRACK_HALF;
+    this.decoMesh = m;
+    this.decoItems = [];
+    for (let i = 0; i < DECO_N; i++) {
+      const side = i % 2 ? 1 : -1;
+      const near = Math.random() < 0.6;
+      const it = {
+        x: side * (H + (near ? 1.2 + Math.random() * 3 : 4.5 + Math.random() * 10)),
+        z: DECO_NEAR - Math.random() * (DECO_NEAR - DECO_FAR),
+        s: 0.7 + Math.random() * 0.8, ry: Math.random() * 6.28,
+        h: th.deco === 'building' ? 1.5 + Math.random() * (near ? 3 : 7) : 1,
+      };
+      this.decoItems.push(it);
+      m.setColorAt(i, tmpCol.setHex(th.decoCol[i % th.decoCol.length]));
+    }
+    m.instanceColor.needsUpdate = true;
+    this.updateDeco(0);
+  }
+
+  updateDeco(dz) {
+    const m = this.decoMesh;
+    if (!m) return;
+    const span = DECO_NEAR - DECO_FAR;
+    this.decoItems.forEach((it, i) => {
+      it.z += dz;
+      if (it.z > DECO_NEAR) it.z -= span;
+      dummy.position.set(it.x, 0, it.z);
+      dummy.rotation.set(0, it.ry, 0);
+      if (it.h !== 1) dummy.scale.set(it.s * 1.6, it.h, it.s * 1.6);
+      else dummy.scale.setScalar(it.s);
+      dummy.updateMatrix();
+      m.setMatrixAt(i, dummy.matrix);
+    });
+    m.instanceMatrix.needsUpdate = true;
+  }
+
   startLevel(idx, up) {
     this.clear();
     const L = C.LEVELS[idx];
@@ -265,15 +346,19 @@ export class Game {
     this.scene.background.setHex(th.bg);
     this.scene.fog.color.setHex(th.bg);
     this.groundMat.color.setHex(th.ground);
+    this.layoutDeco(th);
+    // 手機以外的寬螢幕，遊戲兩旁的網頁背景也跟著場景換色
+    const hex = n => '#' + n.toString(16).padStart(6, '0');
+    document.body.style.background = `linear-gradient(${hex(th.bg)} 40%, ${hex(th.ground)})`;
     const be = L.events.find(e => e.type === 'boss');
     this.buildBoss(be.look, th.boss);
     this.t = 0; this.evI = 0; this.kills = 0;
-    this.baseDmg = 1 + 0.1 * up.atk;
+    this.baseDmg = (1 + 0.1 * up.atk) / C.CROWD;
     this.baseInterval = C.BASE_FIRE_INTERVAL / (1 + 0.08 * up.rate);
     this.buff = { atk: 0, rate: 0, pierce: 0, spread: 0 };
     this.overflow = 0;
     this.centerX = 0; this.targetX = 0;
-    const n = Math.min(3 + up.count, C.SQUAD_CAP);
+    const n = Math.min((3 + up.count) * C.CROWD, C.SQUAD_CAP);
     for (let i = 0; i < n; i++) this.units.push(this.newUnit(SLOTS[i][0], SLOTS[i][1]));
     this.ended = false; this.win = false; this.endTimer = 0;
     this.running = true;
@@ -318,6 +403,7 @@ export class Game {
     }
 
     this.trackTex.offset.y += sp * dt / this.trackTile;
+    this.updateDeco(sp * dt);
 
     this.centerX += (this.targetX - this.centerX) * Math.min(1, dt * 12);
 
@@ -355,7 +441,7 @@ export class Game {
         this.spawnGate(e.left, -H, -0.1);
         this.spawnGate(e.right, 0.1, H);
         break;
-      case 'grunts': this.spawnGroup(e.n, e.x, C.SPAWN_Z); break;
+      case 'grunts': this.spawnWall(e.n, e.x, C.SPAWN_Z); break;
       case 'big': this.spawnEnemy('big', e.x, C.SPAWN_Z, e.hp); break;
       case 'chest': this.spawnChest(e); break;
       case 'boss': this.spawnBoss(e); break;
@@ -451,10 +537,22 @@ export class Game {
 
   // ------------------------------------------------ 敵人
   spawnGroup(n, x, z) {
-    const R = Math.sqrt(n) * 0.36;
+    const R = Math.sqrt(n) * 0.24;
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * R;
       this.spawnEnemy('grunt', clamp(x + Math.cos(a) * r, -C.TRACK_HALF + 0.3, C.TRACK_HALF - 0.3), z + Math.sin(a) * r);
+    }
+  }
+
+  // 一整排鋪滿跑道寬度的敵人牆（人多時往後疊很多排），x 決定哪一邊比較厚
+  spawnWall(n, x, z) {
+    const W = C.TRACK_HALF - 0.3, gap = 0.42;
+    const cols = Math.floor(W * 2 / gap) + 1;
+    for (let i = 0; i < n; i++) {
+      const row = Math.floor(i / cols);
+      let ex = -W + (i % cols) * gap + (Math.random() - 0.5) * 0.2;
+      ex += (x - ex) * 0.15 * Math.random();          // 稍微往 x 那邊集中
+      this.spawnEnemy('grunt', clamp(ex, -W, W), z - row * gap + (Math.random() - 0.5) * 0.25);
     }
   }
 
@@ -556,7 +654,7 @@ export class Game {
       charge: K.charge, chargeAt: m.chargeAt,
       jump: K.jump && K.jump * m.jump,
       summon: K.summon && K.summon * m.summon,
-      summonN: K.summonN && Math.max(4, K.summonN + m.summonN),
+      summonN: K.summonN && Math.max(4, K.summonN + m.summonN) * C.CROWD,
     };
   }
 
@@ -742,6 +840,10 @@ export class Game {
 
   // ------------------------------------------------ 子彈
   updateBullets(dt) {
+    // 敵人很多，先依 x 分格，子彈只跟附近格子比對
+    const bk = this.buckets || (this.buckets = Array.from({ length: BUCKET_N }, () => []));
+    for (const q of bk) q.length = 0;
+    for (const e of this.enemies) if (!e.dead) bk[clamp(Math.floor((e.x + BUCKET_OFF) / BUCKET_W), 0, BUCKET_N - 1)].push(e);
     const arr = this.bullets;
     let w = 0;
     for (let i = 0; i < arr.length; i++) {
@@ -767,8 +869,10 @@ export class Game {
         return false;
       }
     }
-    // 敵人（掃過整段位移，避免高速穿透）
-    for (const e of this.enemies) {
+    // 敵人（掃過整段位移，避免高速穿透）；只查子彈所在 x 格子附近的敵人
+    const bi = Math.floor((b.x + BUCKET_OFF) / BUCKET_W);
+    for (let q = Math.max(0, bi - 1); q <= Math.min(this.buckets.length - 1, bi + 1); q++)
+    for (const e of this.buckets[q]) {
       if (e.dead || e === b.last) continue;
       const r = e.r;
       if (Math.abs(b.x - e.x) < r && e.z + r >= b.z && e.z - r <= b.prevZ + 0.15) {
@@ -866,9 +970,10 @@ export class Game {
       k++;
     };
     const T = this.time;
-    for (const u of this.units) put(u.x, Math.abs(Math.sin(T * 12 + u.phase)) * 0.08, u.z, 0, 1, COL.ally);
+    const PS = C.PERSON_SCALE;
+    for (const u of this.units) put(u.x, Math.abs(Math.sin(T * 12 + u.phase)) * 0.08, u.z, 0, PS, COL.ally);
     for (const e of this.enemies) {
-      put(e.x, Math.abs(Math.sin(T * 11 + e.phase)) * 0.1 * e.scale, e.z, 0.15, e.scale, e.flash > 0 ? COL.white : COL.enemy);
+      put(e.x, Math.abs(Math.sin(T * 11 + e.phase)) * 0.1 * e.scale, e.z, 0.15, e.scale * PS, e.flash > 0 ? COL.white : COL.enemy);
     }
     for (const c of this.corpses) {
       let col;
@@ -876,7 +981,7 @@ export class Game {
       else if (c.t < 0.1) col = COL.white;          // 受擊瞬間變白
       else col = tmpCol.copy(c.base).lerp(COL.gray, Math.min(1, (c.t - 0.1) * 3));
       const fade = c.t > c.life - 0.25 ? Math.max(0.01, (c.life - c.t) / 0.25) : 1;
-      put(c.x, c.y, c.z, c.rot, c.scale * fade, col);
+      put(c.x, c.y, c.z, c.rot, c.scale * fade * (c.gold ? 1 : PS), col);
     }
     m.count = k;
     m.instanceMatrix.needsUpdate = true;

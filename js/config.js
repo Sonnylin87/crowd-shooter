@@ -5,18 +5,21 @@ export const SPAWN_Z = -90;           // 物件從多遠的地方出現
 export const BULLET_SPEED = 32;
 export const BULLET_RANGE = -28;      // 子彈射程：飛到這裡就消失（敵人要走近才打得到）
 export const BULLET_CAP = 600;        // 全場子彈上限，超過就把傷害併到現有子彈
-export const SQUAD_CAP = 50;          // 軍團人數上限，超過換算成 ATK
-export const OVERFLOW_ATK = 0.01;     // 超過上限時每多 1 人 +1% ATK
+// 人海倍率：敵我人數都 ×CROWD，每人傷害與小兵血量 ÷CROWD，所以難度跟原本一樣、畫面更滿
+export const CROWD = 3;
+export const SQUAD_CAP = 50 * CROWD;  // 軍團人數上限，超過換算成 ATK
+export const OVERFLOW_ATK = 0.01 / CROWD;   // 超過上限時每多 1 人加的 ATK
 export const BASE_FIRE_INTERVAL = 0.4;
-export const SLOT_SPACING = 0.33;     // 費馬螺旋陣型的間距
+export const SLOT_SPACING = 0.33 / Math.sqrt(CROWD);   // 費馬螺旋陣型的間距（人多就排密一點）
+export const PERSON_SCALE = 0.72;     // 小人的繪製大小（人多所以縮小）
 
 // 加人門：軍團走過哪一邊，就依那扇門改變人數
 export const GATE_OPS = {
   x2:    { label: 'X2',  good: true,  apply: n => n * 2 },
   x3:    { label: 'X3',  good: true,  apply: n => n * 3 },
-  add5:  { label: '+5',  good: true,  apply: n => n + 5 },
-  add10: { label: '+10', good: true,  apply: n => n + 10 },
-  sub5:  { label: '-5',  good: false, apply: n => n - 5 },
+  add5:  { label: `+${5 * CROWD}`,  good: true,  apply: n => n + 5 * CROWD },
+  add10: { label: `+${10 * CROWD}`, good: true,  apply: n => n + 10 * CROWD },
+  sub5:  { label: `-${5 * CROWD}`,  good: false, apply: n => n - 5 * CROWD },
   div2:  { label: '÷2',  good: false, apply: n => Math.ceil(n / 2) },
 };
 
@@ -29,7 +32,7 @@ export const BUFFS = {
 
 export const ENEMY = {
   grunt: { r: 0.3,  walk: 2.2, lives: 1, scale: 1 },
-  big:   { r: 0.55, walk: 1.4, lives: 3, scale: 1.8 },   // 碰撞時算 3 換 1
+  big:   { r: 0.55, walk: 1.4, lives: 3 * CROWD, scale: 1.8 },   // 碰撞時算 3×CROWD 換 1
 };
 
 // Boss 種類：charge 靠近時加速衝撞；jump 每隔幾秒跳起砸地（有預警圈）；summon 每隔幾秒召喚小兵
@@ -44,7 +47,7 @@ export const BOSS_NAMES = Object.fromEntries(Object.entries(BOSS_KINDS).map(([k,
 
 // 升級：100 關需要長期成長，費用每級 ×1.12；起始人數升到 47 級就是 50 人（上限）
 export const UPGRADES = [
-  { key: 'count', name: '起始人數', base: 20, max: 47, desc: l => `開場 ${3 + l} 人` },
+  { key: 'count', name: '起始人數', base: 20, max: 47, desc: l => `開場 ${(3 + l) * CROWD} 人` },
   { key: 'atk',   name: '攻擊力',   base: 30, max: 100, desc: l => `攻擊 +${l * 10}%` },
   { key: 'rate',  name: '射速',     base: 30, max: 100, desc: l => `射速 +${l * 8}%` },
 ];
@@ -52,7 +55,7 @@ export const MAX_UPGRADE = 100;
 export const upgradeCost = (u, lvl) => Math.round(u.base * Math.pow(1.12, lvl));
 
 // 過關金幣：(基本 + 每關加成) × (勝利 1 / 失敗 0.3×進度) + 擊殺數 × 0.5
-export const REWARD = { base: 50, perLevel: 30, failRatio: 0.3, perKill: 0.5 };
+export const REWARD = { base: 50, perLevel: 30, failRatio: 0.3, perKill: 0.5 / CROWD };
 
 // ---------- 關卡 ----------
 // 每一「輪」(cycle 秒) 會出：兩組加人門、兩波小兵、(偶數輪) 一個寶箱、(bigFrom 之後) 一隻大個子
@@ -61,7 +64,7 @@ function makeLevel(o) {
   for (let c = 0; c < o.cycles; c++) {
     const t = c * o.cycle;
     const side = c % 2 ? 1 : -1;
-    const n = o.wave + o.grow * c;
+    const n = (o.wave + o.grow * c) * CROWD;
     // 每輪兩組加人門
     for (const [k, dt] of [[0, 0], [1, o.cycle / 2]]) {
       const [left, right] = o.gates[(c * 2 + k) % o.gates.length];
@@ -80,24 +83,25 @@ function makeLevel(o) {
   for (let k = 0; k < 10; k++) {
     const t = bossT + 1 + k * 7;
     ev.push({ t, type: 'gate', left: k % 2 ? 'add10' : 'sub5', right: k % 2 ? 'div2' : 'add5' });
-    ev.push({ t: t + 3, type: 'grunts', n: o.bossAdds, x: k % 2 ? 1 : -1 });
+    ev.push({ t: t + 3, type: 'grunts', n: o.bossAdds * CROWD, x: k % 2 ? 1 : -1 });
   }
   ev.sort((a, b) => a.t - b.t);
-  return { name: o.name, scroll: o.scroll, gruntHp: o.gruntHp, bossT, events: ev };
+  return { name: o.name, scroll: o.scroll, gruntHp: o.gruntHp / CROWD, bossT, events: ev };
 }
 
 // 每 10 關換一個場景配色
+// bg = 天空（也是霧的顏色）、ground = 跑道兩旁的地面、deco = 兩旁裝飾物（tree 樹 / building 大樓 / rock 石頭 / crystal 水晶）
 export const THEMES = [
-  { name: '夜城',   bg: 0x141824, ground: 0x0e111a, boss: 0xc62828 },
-  { name: '沙漠',   bg: 0x3a2a18, ground: 0x2a1e10, boss: 0xb5651d },
-  { name: '森林',   bg: 0x10241a, ground: 0x0b1a12, boss: 0x6a1b9a },
-  { name: '雪原',   bg: 0x2c3a4c, ground: 0x1e2a38, boss: 0x1565c0 },
-  { name: '火山',   bg: 0x2a0e0a, ground: 0x1a0806, boss: 0xff6f00 },
-  { name: '深海',   bg: 0x0a1c2e, ground: 0x06121e, boss: 0x00897b },
-  { name: '霓虹',   bg: 0x1e0f2e, ground: 0x12091c, boss: 0xd81b60 },
-  { name: '天空',   bg: 0x23324f, ground: 0x18233a, boss: 0xf9a825 },
-  { name: '廢墟',   bg: 0x252525, ground: 0x161616, boss: 0x5d4037 },
-  { name: '魔王城', bg: 0x1a0a12, ground: 0x10060b, boss: 0x880e4f },
+  { name: '夜城',   bg: 0x8fb4e8, ground: 0x6f8a5a, deco: 'building', decoCol: [0xc9cfdc, 0x9fb3d1, 0xe0b88a], boss: 0xc62828 },
+  { name: '沙漠',   bg: 0xf3d9a4, ground: 0xe2b86b, deco: 'rock',     decoCol: [0xc98a4b, 0xb5763a, 0x4f9a46], boss: 0xb5651d },
+  { name: '森林',   bg: 0xa8dcb0, ground: 0x5fae4e, deco: 'tree',     decoCol: [0x2f8a3a, 0x3fa34a, 0x6cc24a], boss: 0x6a1b9a },
+  { name: '雪原',   bg: 0xd8ecfa, ground: 0xf2f7fb, deco: 'tree',     decoCol: [0x2e6b4f, 0xdceefa, 0x3a7d5c], boss: 0x1565c0 },
+  { name: '火山',   bg: 0xf0a070, ground: 0x8a5a4a, deco: 'rock',     decoCol: [0x5a3a30, 0xff7a2a, 0x6b4438], boss: 0xff6f00 },
+  { name: '深海',   bg: 0x5ec3d8, ground: 0xe8d49a, deco: 'crystal',  decoCol: [0xff7aa8, 0xffa84a, 0x7ae0c8], boss: 0x00897b },
+  { name: '霓虹',   bg: 0xc9a0f0, ground: 0x7a6aa8, deco: 'building', decoCol: [0xff6ad5, 0x6ae0ff, 0xffe66a], boss: 0xd81b60 },
+  { name: '天空',   bg: 0xb8e2ff, ground: 0xffffff, deco: 'crystal',  decoCol: [0xfff3b0, 0xbfe6ff, 0xffc0e0], boss: 0xf9a825 },
+  { name: '廢墟',   bg: 0xcdbfa8, ground: 0x9a9a7a, deco: 'building', decoCol: [0xa89f90, 0x8a8070, 0x6f8a4a], boss: 0x5d4037 },
+  { name: '魔王城', bg: 0xd88aa8, ground: 0x7a4a6a, deco: 'crystal',  decoCol: [0xb03a6a, 0x5a2a7a, 0xff6a8a], boss: 0x880e4f },
 ];
 
 export const LEVEL_COUNT = 100;
