@@ -1,11 +1,12 @@
-import { Game } from './game.js';
-import { LEVELS, UPGRADES, upgradeCost, MAX_UPGRADE, BOSS_NAMES, TRACK_HALF } from './config.js';
-import { load, store } from './save.js';
-import { initAudio, setMuted, sfx } from './audio.js';
+import { Game } from './game.js?v=7';
+import { LEVELS, UPGRADES, upgradeCost, MAX_UPGRADE, BOSS_NAMES, TRACK_HALF } from './config.js?v=7';
+import { load, store } from './save.js?v=7';
+import { initAudio, setMuted, sfx, playMusic, stopMusic, setMusicOn } from './audio.js?v=7';
 
 const $ = id => document.getElementById(id);
 const save = load();
 setMuted(save.muted);
+setMusicOn(save.music !== false);
 
 const app = $('app');
 let current = 0;
@@ -32,6 +33,7 @@ const game = new Game($('c'), $('labels'), {
     show('res-next', win && !last);
     show('hud', false);
     show('result', true);
+    stopMusic();
   },
 });
 
@@ -124,6 +126,7 @@ function renderMenu() {
   }
 
   $('m-mute').textContent = save.muted ? '🔇 音效：關' : '🔊 音效：開';
+  $('m-music').textContent = save.music === false ? '🎵 音樂：關' : '🎵 音樂：開';
 }
 
 function startLevel(i) {
@@ -135,6 +138,7 @@ function startLevel(i) {
   show('hud', true);
   $('hud-level').textContent = `${LEVELS[i].name}・${LEVELS[i].bossName}`;
   game.startLevel(i, save.up);
+  playMusic('level', Math.floor(i / 10));
 }
 
 function toMenu() {
@@ -144,12 +148,15 @@ function toMenu() {
   show('result', false); show('pause', false); show('hud', false);
   renderMenu();
   show('menu', true);
+  playMusic('menu');
 }
 
 function togglePause() {
   if (!game.running) return;
   paused = !paused;
   show('pause', paused);
+  if (paused) stopMusic();
+  else playMusic(game.boss && game.boss.hp > 0 ? 'boss' : 'level', Math.floor(current / 10));
 }
 
 $('m-next').onclick = () => startLevel(Math.min(save.unlocked, LEVELS.length) - 1);
@@ -159,6 +166,19 @@ $('m-mute').onclick = () => {
   store(save);
   renderMenu();
 };
+$('m-music').onclick = () => {
+  save.music = save.music === false;
+  setMusicOn(save.music);
+  store(save);
+  initAudio();
+  if (save.music) playMusic('menu');
+  renderMenu();
+};
+// 瀏覽器規定要先有點擊才能出聲音：第一次點畫面就開始放主選單音樂
+window.addEventListener('pointerdown', () => {
+  initAudio();
+  if (!game.running && $('result').classList.contains('hidden')) playMusic('menu');
+}, { once: true });
 $('res-retry').onclick = () => startLevel(current);
 $('res-next').onclick = () => startLevel(current + 1);
 $('res-menu').onclick = () => { sfx.click(); toMenu(); };

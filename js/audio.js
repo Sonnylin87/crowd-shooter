@@ -86,3 +86,164 @@ export function vibrate(ms) {
   if (!ok('vib', 60)) return;
   try { navigator.vibrate(ms); } catch (e) { /* 不支援就算了 */ }
 }
+
+// ======================================================== 背景音樂
+// 也是即時合成：鼓、貝斯、和弦琶音、主旋律。每區（10 關）換調和旋律，Boss 出場換成快速緊張版
+const MUSIC_VOL = 0.22;
+let musicGain = null;
+let musicOn = true;
+let track = null;          // 目前在放的曲子設定
+let step = 0, nextT = 0, timer = null;
+
+// 小調和弦進行（根音相對主音的半音數, 是否大三和弦）
+const PROG = {
+  menu:  [[0, 0], [-4, 1], [3, 1], [-2, 1]],                 // i VI III VII
+  level: [[0, 0], [-4, 1], [3, 1], [-2, 1], [0, 0], [-4, 1], [-2, 1], [-5, 0]],
+  boss:  [[0, 0], [0, 0], [-4, 1], [-2, 1], [0, 0], [1, 1], [-4, 1], [-5, 0]],
+};
+const KEYS = [57, 55, 59, 52, 54, 56, 53, 58, 50, 51];        // 每區的主音（MIDI）
+
+const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+
+function mrng(seed) {
+  return () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+}
+
+// 用種子產生一段 2 小節（32 格）的主旋律：音高是和弦內音的級數，-1 是休止
+function makeMelody(seed, density) {
+  const r = mrng(seed);
+  const m = [];
+  for (let i = 0; i < 32; i++) {
+    const strong = i % 4 === 0;
+    if (r() < (strong ? 0.85 : density)) m.push(Math.floor(r() * 5));
+    else m.push(-1);
+  }
+  return m;
+}
+
+function musicVoice(freq, t, dur, type, vol, attack = 0.005) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(musicGain);
+  o.start(t); o.stop(t + dur + 0.03);
+}
+
+function drum(kind, t, vol) {
+  if (kind === 'kick') {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.setValueAtTime(150, t);
+    o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    o.connect(g).connect(musicGain);
+    o.start(t); o.stop(t + 0.2);
+    return;
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  const f = ctx.createBiquadFilter();
+  f.type = kind === 'hat' ? 'highpass' : 'bandpass';
+  f.frequency.value = kind === 'hat' ? 7000 : 1800;
+  const g = ctx.createGain();
+  const dur = kind === 'hat' ? 0.04 : 0.14;
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  src.connect(f).connect(g).connect(musicGain);
+  src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.02);
+}
+
+function playStep(s, t) {
+  const T = track, sp = 60 / T.bpm / 4;               // 一格 = 16 分音符
+  const bar = Math.floor(s / 16) % T.prog.length;
+  const [rootOff, major] = T.prog[bar];
+  const root = T.key + rootOff;
+  const chord = [0, major ? 4 : 3, 7, 12, major ? 16 : 15];
+  const i = s % 16;
+
+  // 鼓
+  if (T.kind === 'menu') {
+    if (i === 0 || i === 10) drum('kick', t, 0.5);
+    if (i === 8) drum('snare', t, 0.12);
+    if (i % 4 === 2) drum('hat', t, 0.05);
+  } else if (T.kind === 'level') {
+    if (i % 4 === 0) drum('kick', t, 0.7);
+    if (i === 4 || i === 12) drum('snare', t, 0.25);
+    if (i % 2 === 1) drum('hat', t, 0.08);
+  } else {
+    if (i % 4 === 0 || i === 7 || i === 14) drum('kick', t, 0.8);
+    if (i === 4 || i === 12) drum('snare', t, 0.3);
+    drum('hat', t, i % 2 ? 0.09 : 0.05);
+  }
+
+  // 貝斯
+  const bassNote = root - 24;
+  if (T.kind === 'menu') {
+    if (i === 0 || i === 8) musicVoice(mtof(bassNote), t, sp * 7, 'triangle', 0.35);
+  } else if (T.kind === 'level') {
+    if (i % 2 === 0) musicVoice(mtof(bassNote + (i % 8 === 6 ? 12 : 0)), t, sp * 1.6, 'triangle', 0.4);
+  } else {
+    musicVoice(mtof(bassNote + (i % 8 === 7 ? 12 : 0)), t, sp * 0.9, 'sawtooth', 0.16);
+  }
+
+  // 和弦琶音
+  if (T.kind !== 'boss' || i % 2 === 0) {
+    const arpEvery = T.kind === 'menu' ? 2 : 1;
+    if (i % arpEvery === 0) {
+      const n = root + chord[(i / arpEvery) % 4];
+      musicVoice(mtof(n), t, sp * 1.5, T.kind === 'menu' ? 'sine' : 'square', T.kind === 'menu' ? 0.07 : 0.035);
+    }
+  }
+  if (T.kind === 'boss' && (i === 0 || i === 6 || i === 12)) {
+    for (const c of chord.slice(0, 3)) musicVoice(mtof(root + c), t, sp * 2, 'sawtooth', 0.05);
+  }
+
+  // 主旋律（第 3–4、7–8 小節…每 4 小節的後半出現，避免太吵）
+  const mel = T.melody[s % 32];
+  if (mel >= 0 && Math.floor(s / 32) % 2 === 1) {
+    musicVoice(mtof(root + 12 + chord[mel]), t, sp * 1.8, T.kind === 'menu' ? 'triangle' : 'square', T.kind === 'menu' ? 0.09 : 0.06, 0.01);
+  }
+}
+
+function scheduler() {
+  if (!ctx || !track) return;
+  const sp = 60 / track.bpm / 4;
+  while (nextT < ctx.currentTime + 0.12) {
+    playStep(step, nextT);
+    step++;
+    nextT += sp;
+  }
+}
+
+// kind: 'menu' | 'level' | 'boss'；area: 第幾區（0–9），用來換調和旋律
+export function playMusic(kind, area = 0) {
+  if (!ctx) return;
+  if (!musicGain) {
+    musicGain = ctx.createGain();
+    musicGain.connect(ctx.destination);
+  }
+  musicGain.gain.value = musicOn ? MUSIC_VOL : 0;
+  const key = KEYS[area % KEYS.length] + (kind === 'boss' ? -2 : 0);
+  if (track && track.kind === kind && track.area === area) return;
+  track = {
+    kind, area, key, prog: PROG[kind],
+    bpm: { menu: 96, level: 128, boss: 152 }[kind],
+    melody: makeMelody(area * 31 + { menu: 1, level: 7, boss: 13 }[kind], kind === 'boss' ? 0.55 : 0.4),
+  };
+  step = 0;
+  nextT = ctx.currentTime + 0.06;
+  if (!timer) timer = setInterval(scheduler, 25);
+}
+
+export function stopMusic() {
+  track = null;
+  if (timer) { clearInterval(timer); timer = null; }
+}
+
+export function setMusicOn(on) {
+  musicOn = on;
+  if (musicGain) musicGain.gain.value = on ? MUSIC_VOL : 0;
+}

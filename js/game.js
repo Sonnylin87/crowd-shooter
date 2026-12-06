@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import * as C from './config.js';
-import { sfx, vibrate } from './audio.js';
+import * as C from './config.js?v=7';
+import { sfx, vibrate, playMusic } from './audio.js?v=7';
 
 const COL = {
   ally: new THREE.Color(0x2f7bff),
@@ -665,6 +665,7 @@ export class Game {
     };
     this.boss.bar = this.boss.label.querySelector('i');
     sfx.boss();
+    playMusic('boss', Math.floor(this.levelIdx / 10));
     this.floatScreen('⚠ BOSS 來襲', 'huge');
   }
 
