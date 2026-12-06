@@ -38,7 +38,7 @@
 - `js/audio.js`、`js/save.js`
 
 ## 難度調整方式
-`window.__game` 有開放出來，可以在 console 用 bot 跑模擬：每幀呼叫 `game.update(1/60)`，
+`window.__game` 有開放出來，可以在 console 用 bot 跑模擬（腳本在 **`tools/sim.js`**，用法寫在檔案開頭；整批約 1～2 分鐘，期間分頁會卡住，用輪詢 `window.__simOut` 等結果）：每幀呼叫 `game.update(1/60)`，
 bot 依照最近一組門算 `GATE_OPS[op].apply(n)` 選較大的一邊。2026-12-06 的結果：
 - 每次都選對門：第 1 關不升級就能過，第 2、3 關約需升級 3 級
 - 隨便選門：第 1 關升級 3 級時約一半機率過，第 2、3 關幾乎過不了
