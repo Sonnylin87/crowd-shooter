@@ -74,21 +74,37 @@ function renderMenu() {
 
   const lv = $('m-levels');
   lv.innerHTML = '';
-  LEVELS.forEach((L, i) => {
-    const b = document.createElement('button');
-    const locked = i >= save.unlocked;
-    const boss = L.events.find(e => e.type === 'boss');
-    b.innerHTML = `<span>${locked ? '🔒 ' : ''}${L.name}</span><small>Boss：${BOSS_NAMES[boss.kind]}</small>`;
-    b.disabled = locked;
-    b.onclick = () => startLevel(i);
-    lv.appendChild(b);
-  });
+  // 100 關用格子排，每 10 關一個區（標題顯示場景名稱），只展開到已解鎖的下一區
+  const shownAreas = Math.min(Math.ceil(LEVELS.length / 10), Math.floor((save.unlocked - 1) / 10) + 2);
+  for (let a = 0; a < shownAreas; a++) {
+    const head = document.createElement('div');
+    head.className = 'area';
+    head.textContent = `${a * 10 + 1}–${a * 10 + 10}　${LEVELS[a * 10].theme.name}`;
+    lv.appendChild(head);
+    const grid = document.createElement('div');
+    grid.className = 'grid';
+    for (let i = a * 10; i < Math.min(LEVELS.length, a * 10 + 10); i++) {
+      const L = LEVELS[i];
+      const b = document.createElement('button');
+      const locked = i >= save.unlocked;
+      const boss = L.events.find(e => e.type === 'boss');
+      b.innerHTML = locked ? '🔒' : `${i + 1}${L.bossLevel ? '<small>👑</small>' : ''}`;
+      b.title = `${L.name}　Boss：${BOSS_NAMES[boss.kind]}`;
+      if (i === save.unlocked - 1) b.classList.add('next');
+      if (L.bossLevel) b.classList.add('king');
+      b.disabled = locked;
+      b.onclick = () => startLevel(i);
+      grid.appendChild(b);
+    }
+    lv.appendChild(grid);
+  }
+  $('m-next').textContent = `▶ 繼續：第 ${Math.min(save.unlocked, LEVELS.length)} 關`;
 
   const ups = $('m-ups');
   ups.innerHTML = '';
   for (const u of UPGRADES) {
     const lvl = save.up[u.key];
-    const max = lvl >= MAX_UPGRADE;
+    const max = lvl >= (u.max ?? MAX_UPGRADE);
     const cost = upgradeCost(u, lvl);
     const row = document.createElement('div');
     row.className = 'up';
@@ -118,7 +134,8 @@ function startLevel(i) {
   paused = false;
   show('menu', false); show('result', false); show('pause', false);
   show('hud', true);
-  $('hud-level').textContent = LEVELS[i].name;
+  const boss = LEVELS[i].events.find(e => e.type === 'boss');
+  $('hud-level').textContent = `${LEVELS[i].name}・${BOSS_NAMES[boss.kind]}`;
   game.startLevel(i, save.up);
 }
 
@@ -137,6 +154,7 @@ function togglePause() {
   show('pause', paused);
 }
 
+$('m-next').onclick = () => startLevel(Math.min(save.unlocked, LEVELS.length) - 1);
 $('m-mute').onclick = () => {
   save.muted = !save.muted;
   setMuted(save.muted);

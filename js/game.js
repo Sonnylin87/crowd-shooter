@@ -74,7 +74,8 @@ export class Game {
     const H = C.TRACK_HALF;
 
     // 地面
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 240), new THREE.MeshLambertMaterial({ color: 0x0e111a }));
+    this.groundMat = new THREE.MeshLambertMaterial({ color: 0x0e111a });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 240), this.groundMat);
     ground.rotation.x = -Math.PI / 2; ground.position.set(0, -0.02, -60);
     S.add(ground);
 
@@ -212,6 +213,11 @@ export class Game {
     const L = C.LEVELS[idx];
     this.L = L;
     this.levelIdx = idx;
+    const th = L.theme;
+    this.scene.background.setHex(th.bg);
+    this.scene.fog.color.setHex(th.bg);
+    this.groundMat.color.setHex(th.ground);
+    this.bossMat.color.setHex(th.boss);
     this.t = 0; this.evI = 0; this.kills = 0;
     this.baseDmg = 1 + 0.1 * up.atk;
     this.baseInterval = C.BASE_FIRE_INTERVAL / (1 + 0.08 * up.rate);
@@ -485,7 +491,8 @@ export class Game {
     this.bossGroup.rotation.set(0, 0, 0);
     this.boss = {
       kind: e.kind, x: 0, y: 0, z: -60, hp: e.hp, maxHp: e.hp, scale: s, r: 1.25 * s,
-      state: 'walk', timer: 0, jumpT: 3, summonT: 5, flash: 0, speed: 3.2, dying: 0,
+      K: C.BOSS_KINDS[e.kind],
+      state: 'walk', timer: 0, jumpT: 3, summonT: 3, flash: 0, speed: C.BOSS_KINDS[e.kind].speed || 3.2, dying: 0,
       label: this.makeLabel('boss', `<div class="name">${C.BOSS_NAMES[e.kind]}</div><div class="hp"><i></i></div>`),
     };
     this.boss.bar = this.boss.label.querySelector('i');
@@ -513,12 +520,12 @@ export class Game {
     const lim = C.TRACK_HALF - 0.6;
     let squash = 1;
     if (b.state === 'walk') {
-      const charging = (b.kind === 'charge' || b.kind === 'both') && b.z > -22;
+      const charging = b.K.charge && b.z > -22;
       const spd = charging ? 6 : b.speed;
       if (b.z < -0.4) b.z += spd * dt;
       b.x += clamp(this.centerX - b.x, -1.3 * dt, 1.3 * dt);
       b.x = clamp(b.x, -lim, lim);
-      if (b.kind !== 'charge') {
+      if (b.K.jump) {
         b.jumpT -= dt;
         if (b.jumpT <= 0 && b.z > -60 && b.z < -5) {
           b.state = 'tele'; b.timer = 1.1;
@@ -531,11 +538,11 @@ export class Game {
           this.warn.scale.setScalar(b.slamR);
         }
       }
-      if (b.kind === 'both') {
+      if (b.K.summon) {
         b.summonT -= dt;
         if (b.summonT <= 0) {
-          b.summonT = 7;
-          this.spawnGroup(8, b.x, b.z + 2.5);
+          b.summonT = b.K.summon;
+          this.spawnGroup(b.K.summonN, b.x, b.z + 2.5);
           this.floatAt('召喚!', b.x, 4.5, b.z, 'red');
         }
       }
@@ -552,7 +559,7 @@ export class Game {
       b.y = Math.sin(Math.PI * p) * 5;
       if (b.timer <= 0) {
         b.y = 0; b.state = 'walk';
-        b.jumpT = b.kind === 'both' ? 3.5 : 4.5;
+        b.jumpT = b.K.jump;
         this.warn.visible = false;
         this.slam(b.lx, b.lz, b.slamR);
       }

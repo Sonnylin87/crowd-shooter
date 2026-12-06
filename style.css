@@ -95,9 +95,15 @@ button.secondary { background: #4a5266; border-bottom-color: #2e3442; }
 button.small { font-size: 14px; padding: 6px 12px; background: #4a5266; border-bottom-color: #2e3442; }
 .btns { display: flex; flex-direction: column; gap: 10px; width: min(260px, 80%); }
 
-.levels { display: flex; flex-direction: column; gap: 8px; width: min(300px, 90%); }
-.levels button { display: flex; justify-content: space-between; align-items: center; }
-.levels small { font-size: 13px; opacity: .8; font-weight: 700; }
+.levels { display: flex; flex-direction: column; gap: 6px; width: min(320px, 92%); }
+.levels .area { color: #aab4c8; font-size: 13px; font-weight: 700; margin-top: 4px; }
+.levels .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.levels .grid button { padding: 8px 0; font-size: 16px; position: relative; }
+.levels .grid button.king { background: #8e2bd6; border-bottom-color: #5a1690; }
+.levels .grid button.next { outline: 3px solid #ffd23f; }
+.levels .grid button:disabled { background: #3a4050; border-bottom-color: #262a35; }
+.levels small { position: absolute; top: -8px; right: -4px; font-size: 12px; }
+#m-next { width: min(260px, 80%); background: #1fae5b; border-bottom-color: #137a3e; font-size: 20px; }
 
 .ups { display: flex; flex-direction: column; gap: 8px; width: min(300px, 90%); }
 .up {

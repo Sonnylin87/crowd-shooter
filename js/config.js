@@ -32,15 +32,24 @@ export const ENEMY = {
   big:   { r: 0.55, walk: 1.4, lives: 3, scale: 1.8 },   // 碰撞時算 3 換 1
 };
 
-export const BOSS_NAMES = { charge: '衝撞巨人', jump: '跳躍巨人', both: '巨人王' };
+// Boss 種類：charge 靠近時加速衝撞；jump 每隔幾秒跳起砸地（有預警圈）；summon 每隔幾秒召喚小兵
+export const BOSS_KINDS = {
+  charge: { name: '衝撞巨人', charge: true },
+  jump:   { name: '跳躍巨人', jump: 4.5 },
+  summon: { name: '召喚巨人', summon: 4.5, summonN: 10 },
+  rage:   { name: '狂暴巨人', charge: true, jump: 2.6, speed: 4.2 },
+  both:   { name: '巨人王',   charge: true, jump: 3.5, summon: 7, summonN: 8 },
+};
+export const BOSS_NAMES = Object.fromEntries(Object.entries(BOSS_KINDS).map(([k, v]) => [k, v.name]));
 
-export const MAX_UPGRADE = 20;
+// 升級：100 關需要長期成長，費用每級 ×1.12；起始人數升到 47 級就是 50 人（上限）
 export const UPGRADES = [
-  { key: 'count', name: '起始人數', base: 20, desc: l => `開場 ${3 + l} 人` },
-  { key: 'atk',   name: '攻擊力',   base: 30, desc: l => `攻擊 +${l * 10}%` },
-  { key: 'rate',  name: '射速',     base: 30, desc: l => `射速 +${l * 8}%` },
+  { key: 'count', name: '起始人數', base: 20, max: 47, desc: l => `開場 ${3 + l} 人` },
+  { key: 'atk',   name: '攻擊力',   base: 30, max: 100, desc: l => `攻擊 +${l * 10}%` },
+  { key: 'rate',  name: '射速',     base: 30, max: 100, desc: l => `射速 +${l * 8}%` },
 ];
-export const upgradeCost = (u, lvl) => Math.round(u.base * Math.pow(1.5, lvl));
+export const MAX_UPGRADE = 100;
+export const upgradeCost = (u, lvl) => Math.round(u.base * Math.pow(1.12, lvl));
 
 // 過關金幣：(基本 + 每關加成) × (勝利 1 / 失敗 0.3×進度) + 擊殺數 × 0.5
 export const REWARD = { base: 50, perLevel: 30, failRatio: 0.3, perKill: 0.5 };
@@ -77,32 +86,110 @@ function makeLevel(o) {
   return { name: o.name, scroll: o.scroll, gruntHp: o.gruntHp, bossT, events: ev };
 }
 
-export const LEVELS = [
-  makeLevel({
-    name: '第 1 關', scroll: 7, gruntHp: 2,
+// 每 10 關換一個場景配色
+export const THEMES = [
+  { name: '夜城',   bg: 0x141824, ground: 0x0e111a, boss: 0xc62828 },
+  { name: '沙漠',   bg: 0x3a2a18, ground: 0x2a1e10, boss: 0xb5651d },
+  { name: '森林',   bg: 0x10241a, ground: 0x0b1a12, boss: 0x6a1b9a },
+  { name: '雪原',   bg: 0x2c3a4c, ground: 0x1e2a38, boss: 0x1565c0 },
+  { name: '火山',   bg: 0x2a0e0a, ground: 0x1a0806, boss: 0xff6f00 },
+  { name: '深海',   bg: 0x0a1c2e, ground: 0x06121e, boss: 0x00897b },
+  { name: '霓虹',   bg: 0x1e0f2e, ground: 0x12091c, boss: 0xd81b60 },
+  { name: '天空',   bg: 0x23324f, ground: 0x18233a, boss: 0xf9a825 },
+  { name: '廢墟',   bg: 0x252525, ground: 0x161616, boss: 0x5d4037 },
+  { name: '魔王城', bg: 0x1a0a12, ground: 0x10060b, boss: 0x880e4f },
+];
+
+export const LEVEL_COUNT = 100;
+
+// 預估玩家打到第 i 關時大約有幾級升級（用過關金幣推算，三種升級平均分配）
+export function expectedUpgrade(i) {
+  let coins = 0;
+  for (let k = 0; k < i; k++) coins += REWARD.base + REWARD.perLevel * k + 100; // 100 ≈ 擊殺獎勵
+  let n = 0, spent = 0;
+  while (n < 100 && spent + 3 * 27 * Math.pow(1.12, n) <= coins) { spent += 3 * 27 * Math.pow(1.12, n); n++; }
+  return n;
+}
+// 玩家火力倍率（攻擊 × 射速）
+const power = n => (1 + 0.1 * n) * (1 + 0.08 * n);
+
+function rng(seed) {
+  return () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+const GOOD = ['add5', 'add10', 'x2', 'x3'];
+const BAD = ['sub5', 'div2'];
+const BOSS_CYCLE = ['charge', 'jump', 'summon', 'rage'];
+
+// 第 1–3 關沿用原本手調過的版本，第 4 關以後用公式產生
+const HANDMADE = [
+  {
+    scroll: 7, gruntHp: 2,
     cycles: 5, cycle: 9, wave: 8, grow: 4,
     bigFrom: 2, bigHp: 14, bigGrow: 3,
     gates: [['add5', 'sub5'], ['div2', 'add5'], ['add10', 'x2'], ['x2', 'sub5'], ['add5', 'x2'], ['div2', 'add10'], ['x3', 'add10'], ['sub5', 'x2'], ['add10', 'div2'], ['x2', 'x3']],
     chests: [{ hp: 16, buff: 'atk' }, { hp: 35, buff: 'rate' }, { hp: 60, buff: 'spread' }],
     boss: { kind: 'charge', hp: 2200, scale: 1 },
     bossAdds: 14,
-  }),
-  makeLevel({
-    name: '第 2 關', scroll: 7.5, gruntHp: 3,
+  },
+  {
+    scroll: 7.5, gruntHp: 3,
     cycles: 6, cycle: 9, wave: 14, grow: 5,
     bigFrom: 1, bigHp: 20, bigGrow: 5,
     gates: [['sub5', 'add5'], ['add5', 'div2'], ['x2', 'add10'], ['sub5', 'x2'], ['div2', 'add10'], ['x2', 'sub5'], ['add10', 'x3'], ['div2', 'x2'], ['sub5', 'add10'], ['x3', 'div2'], ['add10', 'x2'], ['div2', 'sub5']],
     chests: [{ hp: 30, buff: 'atk' }, { hp: 60, buff: 'pierce' }, { hp: 100, buff: 'atk' }],
     boss: { kind: 'jump', hp: 5500, scale: 1.2 },
     bossAdds: 18,
-  }),
-  makeLevel({
-    name: '第 3 關', scroll: 8, gruntHp: 4,
+  },
+  {
+    scroll: 8, gruntHp: 4,
     cycles: 6, cycle: 9, wave: 16, grow: 6,
     bigFrom: 1, bigHp: 30, bigGrow: 6,
     gates: [['add5', 'div2'], ['sub5', 'add5'], ['add10', 'sub5'], ['div2', 'x2'], ['x2', 'sub5'], ['div2', 'add10'], ['sub5', 'x3'], ['x2', 'div2'], ['add10', 'sub5'], ['div2', 'x2'], ['x3', 'sub5'], ['sub5', 'div2']],
     chests: [{ hp: 45, buff: 'rate' }, { hp: 90, buff: 'spread' }, { hp: 150, buff: 'atk' }],
     boss: { kind: 'both', hp: 11000, scale: 1.4 },
     bossAdds: 22,
-  }),
+  },
 ];
+
+export const DIFF = { midBump: 0.35, hpBase: 2.2, hpPerLevel: 0.002, bossBase: 3000, bossPerLevel: 0.003 };
+
+function genLevel(i) {
+  const r = rng(i * 7919 + 13);
+  const pick = a => a[Math.floor(r() * a.length)];
+  // 火力倍率按「預估升級數的 85%」算，另外每關再多一點點，讓後面越來越吃操作
+  // 中段（約 12–50 關）預估升級數成長很快、會變太簡單，額外加一段難度，到 90 關淡出
+  const mid = 1 + DIFF.midBump * Math.min(1, i / 12) * Math.min(1, Math.max(0, (90 - i) / 40));
+  const P = power(expectedUpgrade(i) * 0.85) * (1 + DIFF.hpPerLevel * i) * mid;
+  const cycles = 6 + Math.min(2, Math.floor(i / 30));
+  const badChance = Math.min(0.75, 0.45 + i * 0.004);   // 後期壞門變多
+  const gates = [];
+  for (let k = 0; k < cycles * 2; k++) {
+    let a = pick(GOOD), b = r() < badChance ? pick(BAD) : pick(GOOD);
+    if (i >= 40 && r() < 0.12) a = pick(BAD);           // 偶爾兩邊都是壞門，挑傷害小的
+    gates.push(r() < 0.5 ? [a, b] : [b, a]);
+  }
+  const bossLevel = i % 10 === 9;
+  const kind = bossLevel ? 'both' : BOSS_CYCLE[i % 4];
+  const kindHp = { charge: 0.95, jump: 0.95, summon: 1.8, rage: 0.75, both: 0.85 }[kind];
+  return {
+    scroll: Math.min(9.5, 8 + i * 0.02), gruntHp: Math.round(DIFF.hpBase * P),
+    cycles, cycle: 9,
+    wave: Math.min(28, 16 + Math.floor(i / 8)), grow: Math.min(9, 6 + Math.floor(i / 30)),
+    bigFrom: i >= 20 ? 0 : 1, bigHp: Math.round(8 * P), bigGrow: Math.round(1.6 * P),
+    gates,
+    chests: [
+      { hp: Math.round(12 * P), buff: pick(['atk', 'rate']) },
+      { hp: Math.round(24 * P), buff: pick(['pierce', 'spread', 'atk']) },
+      { hp: Math.round(40 * P), buff: pick(['atk', 'rate', 'spread']) },
+    ],
+    boss: { kind, hp: Math.round(DIFF.bossBase * P * kindHp * (1 + DIFF.bossPerLevel * i)), scale: bossLevel ? 1.45 : 1.1 + (i % 10) * 0.03 },
+    bossAdds: Math.min(34, 22 + Math.floor(i / 8)),
+  };
+}
+
+export const LEVELS = Array.from({ length: LEVEL_COUNT }, (_, i) => ({
+  ...makeLevel({ name: `第 ${i + 1} 關`, ...(HANDMADE[i] || genLevel(i)) }),
+  theme: THEMES[Math.floor(i / 10) % THEMES.length],
+  bossLevel: i % 10 === 9,
+}));
