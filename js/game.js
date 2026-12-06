@@ -360,6 +360,7 @@ export class Game {
     this.baseInterval = C.BASE_FIRE_INTERVAL / (1 + 0.08 * up.rate);
     this.buff = { atk: 0, rate: 0, pierce: 0, spread: 0 };
     this.overflow = 0;
+    this.woundAcc = 0;
     this.centerX = 0; this.targetX = 0;
     const n = Math.min((3 + up.count) * C.CROWD, C.SQUAD_CAP);
     for (let i = 0; i < n; i++) this.units.push(this.newUnit(SLOTS[i][0], SLOTS[i][1]));
@@ -372,6 +373,13 @@ export class Game {
   }
   // 打 Boss 時射程變長（Boss 很大，遠遠就打得到）；平常要等小兵走近
   bulletRange() { return this.boss && this.boss.hp > 0 ? C.BOSS_RANGE : C.BULLET_RANGE; }
+  // 小兵造成的傷害先累積，滿 WOUND_PER_UNIT 才倒一個人
+  wound(n) {
+    this.woundAcc = (this.woundAcc || 0) + n;
+    if (this.woundAcc < C.WOUND_PER_UNIT) return false;
+    this.woundAcc -= C.WOUND_PER_UNIT;
+    return true;
+  }
   fireInterval() { return this.baseInterval / (1 + 0.3 * this.buff.rate); }
   bulletDmg() { return this.baseDmg * (1 + 0.5 * this.buff.atk) * (1 + this.overflow); }
   squadR() { return C.SLOT_SPACING * Math.sqrt(Math.max(1, this.units.length)) + 0.3; }
@@ -553,11 +561,13 @@ export class Game {
   spawnWall(n, x, z) {
     const W = C.TRACK_HALF - 0.25, gap = 0.3;
     const cols = Math.floor(W * 2 / gap) + 1;
+    // 每波最長約 45 格，人再多就排更密（不然尾巴會拖到 Boss 戰）
+    const rowGap = Math.max(0.45, Math.min(0.85, 45 / Math.ceil(n / cols)));
     for (let i = 0; i < n; i++) {
       const row = Math.floor(i / cols);
       let ex = -W + (i % cols) * gap + (Math.random() - 0.5) * 0.2;
       ex += (x - ex) * 0.15 * Math.random();          // 稍微往 x 那邊集中
-      this.spawnEnemy('grunt', clamp(ex, -W, W), z - row * gap + (Math.random() - 0.5) * 0.25);
+      this.spawnEnemy('grunt', clamp(ex, -W, W), z - row * rowGap + (Math.random() - 0.5) * 0.25);
     }
   }
 
@@ -617,6 +627,12 @@ export class Game {
           const u = units[i];
           const dx = u.x - e.x, dz = u.z - e.z;
           if (dx * dx + dz * dz < rr) {
+            if (e.kind === 'grunt') {
+              // 小兵很多很弱：撞上就死，累積幾下才倒一個我方
+              this.killEnemy(e, 1);
+              if (this.wound(1)) this.killUnit(i, e.x);
+              break;
+            }
             this.killUnit(i, e.x);
             if (--e.lives <= 0) { this.killEnemy(e, 1); break; }
           }
@@ -626,7 +642,7 @@ export class Game {
       if (!e.dead && e.z > 3) {
         e.dead = true;
         if (e.label) { e.label.remove(); e.label = null; }
-        if (units.length && !this.ended) {
+        if (units.length && !this.ended && (e.kind !== 'grunt' || this.wound(1))) {
           this.killUnit(Math.floor(Math.random() * units.length));
           this.floatAt('突破!', e.x, 1, 1, 'red');
         }
@@ -659,7 +675,7 @@ export class Game {
       charge: K.charge, chargeAt: m.chargeAt,
       jump: K.jump && K.jump * m.jump,
       summon: K.summon && K.summon * m.summon,
-      summonN: K.summonN && Math.max(4, K.summonN + m.summonN) * C.CROWD,
+      summonN: K.summonN && Math.max(4, K.summonN + m.summonN) * C.ENEMY_CROWD,
     };
   }
 
@@ -884,9 +900,16 @@ export class Game {
       if (e.dead || e === b.last) continue;
       const r = e.r;
       if (Math.abs(b.x - e.x) < r && e.z + r >= b.z && e.z - r <= b.prevZ + 0.15) {
-        e.hp -= b.dmg;
         e.flash = 0.07;
         sfx.hit();
+        // 傷害有剩就繼續往後打（敵人很弱很多，一顆子彈可以連殺好幾隻）
+        if (b.dmg > e.hp) {
+          b.dmg -= e.hp; e.hp = 0;
+          this.killEnemy(e);
+          b.last = e;
+          continue;
+        }
+        e.hp -= b.dmg;
         if (e.hp <= 0) this.killEnemy(e);
         if (b.pierce > 0) { b.pierce--; b.last = e; continue; }
         return false;

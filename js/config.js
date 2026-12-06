@@ -3,13 +3,17 @@
 export const TRACK_HALF = 3.4;        // 跑道半寬（x 方向）
 export const SPAWN_Z = -90;           // 物件從多遠的地方出現
 export const BULLET_SPEED = 32;
-export const BULLET_RANGE = -18;      // 子彈射程：飛到這裡就消失（敵人要走很近才打得到，畫面才會塞滿）
+export const BULLET_RANGE = -12;      // 子彈射程：飛到這裡就消失（敵人要走很近才打得到，畫面才會塞滿）
 export const BOSS_RANGE = -28;        // Boss 出場後的射程
-export const ENCIRCLE_Z = -12;        // 敵人走到這裡才開始往軍團包抄，之前保持鋪滿整條路
-export const GRUNT_HP_MULT = 0.7;     // 射程縮短後敵人會衝到很近，小兵血量打折補回來（用 tools/sim.js 調）
+export const ENCIRCLE_Z = -22;        // 敵人走到這裡才開始往軍團包抄，之前保持鋪滿整條路
+export const GRUNT_HP_MULT = 0.5;     // 射程縮短後敵人會衝到很近，小兵血量打折補回來（用 tools/sim.js 調）
+export const CHEST_HP_MULT = 0.5;     // 射程短了，寶箱血量也減半，不然來不及打開
 export const BULLET_CAP = 2400;       // 全場子彈上限，超過就把傷害併到現有子彈
 // 人海倍率：敵我人數都 ×CROWD，每人傷害與小兵血量 ÷CROWD，所以難度跟原本一樣、畫面更滿
 export const CROWD = 6;
+// 敵人另外再多：小兵數 ×ENEMY_CROWD、血量 ÷ENEMY_CROWD；小兵撞到我方要累積 ENEMY_CROWD/CROWD 下才倒一個人
+export const ENEMY_CROWD = 24;
+export const WOUND_PER_UNIT = ENEMY_CROWD / CROWD;
 export const SQUAD_CAP = 50 * CROWD;  // 軍團人數上限，超過換算成 ATK
 export const OVERFLOW_ATK = 0.01 / CROWD;   // 超過上限時每多 1 人加的 ATK
 export const BASE_FIRE_INTERVAL = 0.4;
@@ -58,7 +62,7 @@ export const MAX_UPGRADE = 100;
 export const upgradeCost = (u, lvl) => Math.round(u.base * Math.pow(1.12, lvl));
 
 // 過關金幣：(基本 + 每關加成) × (勝利 1 / 失敗 0.3×進度) + 擊殺數 × 0.5
-export const REWARD = { base: 50, perLevel: 30, failRatio: 0.3, perKill: 0.5 / CROWD };
+export const REWARD = { base: 50, perLevel: 30, failRatio: 0.3, perKill: 0.5 / ENEMY_CROWD };
 
 // ---------- 關卡 ----------
 // 每一「輪」(cycle 秒) 會出：兩組加人門、兩波小兵、(偶數輪) 一個寶箱、(bigFrom 之後) 一隻大個子
@@ -67,7 +71,7 @@ function makeLevel(o) {
   for (let c = 0; c < o.cycles; c++) {
     const t = c * o.cycle;
     const side = c % 2 ? 1 : -1;
-    const n = (o.wave + o.grow * c) * CROWD;
+    const n = (o.wave + o.grow * c) * ENEMY_CROWD;
     // 每輪兩組加人門
     for (const [k, dt] of [[0, 0], [1, o.cycle / 2]]) {
       const [left, right] = o.gates[(c * 2 + k) % o.gates.length];
@@ -77,7 +81,7 @@ function makeLevel(o) {
     ev.push({ t: t + 4, type: 'grunts', n, x: side * 1.5 });
     ev.push({ t: t + 4 + o.cycle * 0.55, type: 'grunts', n, x: -side });
     const chest = c % 2 === 0 && o.chests[c / 2];
-    if (chest) ev.push({ t: t + 6, type: 'chest', x: -side * 1.8, ...chest });
+    if (chest) ev.push({ t: t + 6, type: 'chest', x: -side * 1.8, ...chest, hp: chest.hp * CHEST_HP_MULT });
     if (c >= o.bigFrom) ev.push({ t: t + 4 + o.cycle * 0.8, type: 'big', x: side * 1.2, hp: o.bigHp + c * o.bigGrow });
   }
   const bossT = o.cycles * o.cycle + 4;
@@ -86,10 +90,10 @@ function makeLevel(o) {
   for (let k = 0; k < 10; k++) {
     const t = bossT + 1 + k * 7;
     ev.push({ t, type: 'gate', left: k % 2 ? 'add10' : 'sub5', right: k % 2 ? 'div2' : 'add5' });
-    ev.push({ t: t + 3, type: 'grunts', n: o.bossAdds * CROWD, x: k % 2 ? 1 : -1 });
+    ev.push({ t: t + 3, type: 'grunts', n: o.bossAdds * ENEMY_CROWD, x: k % 2 ? 1 : -1 });
   }
   ev.sort((a, b) => a.t - b.t);
-  return { name: o.name, scroll: o.scroll, gruntHp: o.gruntHp * GRUNT_HP_MULT / CROWD, bossT, events: ev };
+  return { name: o.name, scroll: o.scroll, gruntHp: o.gruntHp * GRUNT_HP_MULT / ENEMY_CROWD, bossT, events: ev };
 }
 
 // 每 10 關換一個場景配色
