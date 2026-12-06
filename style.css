@@ -104,6 +104,8 @@ button.small { font-size: 14px; padding: 6px 12px; background: #4a5266; border-b
 .levels .grid button.next { outline: 3px solid #ffd23f; }
 .levels .grid button:disabled { background: #3a4050; border-bottom-color: #262a35; }
 .levels small { position: absolute; top: -8px; right: -4px; font-size: 12px; }
+#m-endless { width: min(260px, 80%); margin-top: 10px; background: #e2541b; border-bottom-color: #9c3510; font-size: 18px; }
+#m-endless small { display: block; font-size: 12px; font-weight: 600; opacity: .9; }
 #m-next { width: min(260px, 80%); background: #1fae5b; border-bottom-color: #137a3e; font-size: 20px; }
 
 .ups { display: flex; flex-direction: column; gap: 8px; width: min(300px, 90%); }

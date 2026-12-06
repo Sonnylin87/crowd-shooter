@@ -255,3 +255,63 @@ export const LEVELS = Array.from({ length: LEVEL_COUNT }, (_, i) => {
   L.bossName = boss.name;
   return L;
 });
+
+// ---------- 無盡模式 ----------
+// 一段 = 2 輪（約 18 秒），難度等於第 i 關；每段難度 +ENDLESS.step 關，每 ENDLESS.bossEvery 段出一隻 Boss
+export const ENDLESS = {
+  step: 1,            // 每段難度增加幾關（場景跟著換）
+  grow: 1.07,         // 每段敵人血量再 ×1.07（關卡公式成長太慢，無盡模式要靠這個越來越難）
+  bossEvery: 4,       // 幾段出一隻 Boss（約 72 秒）
+  startBack: 8,       // 從「目前解鎖關卡 - 8 關」的難度開始
+  segCoin: 0.2,       // 每跑完一段給「該關過關金幣」的幾成
+  bossCoin: 0.5,      // 打倒 Boss 給幾成
+  bossHp: 0.6,        // 無盡 Boss 血量倍率（每 70 秒一隻，不能每隻都像最終關）
+  buffCap: 1,         // 寶箱增益每種最多疊幾層（關卡模式一關只有 3 個寶箱，無盡模式要設上限）
+  overflowCap: 3,     // 人數超過上限換來的 ATK 最多 +300%（關卡打到 Boss 時通常約 +450%）
+};
+
+const levelParams = i => HANDMADE[i] || genLevel(Math.min(i, 400));
+
+export function endlessSegment(i, s) {
+  const o = levelParams(i);
+  const m = Math.pow(ENDLESS.grow, s);
+  const ev = [];
+  for (let c = 0; c < 2; c++) {
+    const t = c * o.cycle;
+    const side = (s * 2 + c) % 2 ? 1 : -1;
+    const n = (o.wave + o.grow * (2 + c)) * ENEMY_CROWD;
+    for (const [k, dt] of [[0, 0], [1, o.cycle / 2]]) {
+      const [left, right] = o.gates[(s * 4 + c * 2 + k) % o.gates.length];
+      ev.push({ t: t + dt, type: 'gate', left, right });
+    }
+    ev.push({ t: t + 4, type: 'grunts', n, x: side * 1.5 });
+    ev.push({ t: t + 4 + o.cycle * 0.55, type: 'grunts', n, x: -side });
+    if (c === 0) {
+      const chest = o.chests[s % o.chests.length];
+      ev.push({ t: t + 6, type: 'chest', x: -side * 1.8, ...chest, hp: chest.hp * CHEST_HP_MULT * m });
+    }
+    ev.push({ t: t + 4 + o.cycle * 0.8, type: 'big', x: side * 1.2, hp: (o.bigHp + (2 + c) * o.bigGrow) * m });
+  }
+  ev.sort((a, b) => a.t - b.t);
+  return {
+    events: ev, duration: 2 * o.cycle,
+    scroll: o.scroll, gruntHp: o.gruntHp * GRUNT_HP_MULT / ENEMY_CROWD * m,
+    theme: THEMES[Math.floor(i / 10) % THEMES.length],
+  };
+}
+
+// 第 n 隻無盡 Boss（難度第 i 關）；每 5 隻有一隻巨人王
+export function endlessBoss(i, n, seg) {
+  const kind = n % 5 === 4 ? 'both' : BOSS_CYCLE[n % 4];
+  const o = levelParams(i);
+  const kindHp = { charge: 0.95, jump: 0.95, summon: 1.8, rage: 0.75, both: 0.85 };
+  const baseKind = o.boss.kind;
+  const hp = Math.round(o.boss.hp / (kindHp[baseKind] || 1) * kindHp[kind] * ENDLESS.bossHp * Math.pow(ENDLESS.grow, seg));
+  return {
+    type: 'boss', kind, hp, scale: kind === 'both' ? 1.45 : 1.1 + (n % 10) * 0.03,
+    ...bossIdentity(Math.floor(i / 10) * 10 + (n % 10), kind),   // 名字跟著目前場景
+    adds: o.bossAdds * ENEMY_CROWD,
+  };
+}
+
+export const levelCoins = i => REWARD.base + REWARD.perLevel * i;

@@ -1,7 +1,7 @@
-import { Game } from './game.js?v=7';
-import { LEVELS, UPGRADES, upgradeCost, MAX_UPGRADE, BOSS_NAMES, TRACK_HALF } from './config.js?v=7';
-import { load, store } from './save.js?v=7';
-import { initAudio, setMuted, sfx, playMusic, stopMusic, setMusicOn } from './audio.js?v=7';
+import { Game } from './game.js?v=14';
+import { LEVELS, UPGRADES, upgradeCost, MAX_UPGRADE, BOSS_NAMES, TRACK_HALF, ENDLESS } from './config.js?v=14';
+import { load, store } from './save.js?v=14';
+import { initAudio, setMuted, sfx, playMusic, stopMusic, setMusicOn } from './audio.js?v=14';
 
 const $ = id => document.getElementById(id);
 const save = load();
@@ -10,6 +10,8 @@ setMusicOn(save.music !== false);
 
 const app = $('app');
 let current = 0;
+let mode = 'level';   // 'level' 或 'endless'
+let lastHudText = '';
 let paused = false;
 
 const show = (id, on) => $(id).classList.toggle('hidden', !on);
@@ -20,9 +22,28 @@ const game = new Game($('c'), $('labels'), {
     if ($('hud-units').textContent !== u) $('hud-units').textContent = u;
     $('hud-progress').style.width = (h.progress * 100).toFixed(1) + '%';
     $('hud-progress').classList.toggle('boss', h.boss);
+    if (h.endless) {
+      const t = `∞ ${h.endless.dist} m・Boss ×${h.endless.bosses}`;
+      if (t !== lastHudText) { lastHudText = t; $('hud-level').textContent = t; }
+    }
   },
   end(win, res) {
     save.coins += res.coins;
+    if (res.endless) {
+      const best = save.endlessBest || 0;
+      const record = res.dist > best;
+      if (record) save.endlessBest = res.dist;
+      store(save);
+      $('res-title').textContent = record ? '🏆 新紀錄！' : '無盡模式結束';
+      $('res-title').style.color = record ? '#ffd23f' : '#ff8a5a';
+      $('res-info').textContent = `跑了 ${res.dist} 公尺・打倒 ${res.bosses} 隻 Boss・擊倒 ${res.kills} 個敵人（最高 ${Math.max(best, res.dist)} 公尺）`;
+      $('res-coins').textContent = `+${res.coins} 🪙`;
+      show('res-next', false);
+      show('hud', false);
+      show('result', true);
+      stopMusic();
+      return;
+    }
     if (win) save.unlocked = Math.max(save.unlocked, Math.min(LEVELS.length, current + 2));
     store(save);
     const last = current === LEVELS.length - 1;
@@ -100,6 +121,7 @@ function renderMenu() {
     lv.appendChild(grid);
   }
   $('m-next').textContent = `▶ 繼續：第 ${Math.min(save.unlocked, LEVELS.length)} 關`;
+  $('m-endless').innerHTML = `∞ 無盡模式<small>${save.endlessBest ? `最高 ${save.endlessBest} 公尺` : '越跑越難，看你撐多遠'}</small>`;
 
   const ups = $('m-ups');
   ups.innerHTML = '';
@@ -132,6 +154,7 @@ function renderMenu() {
 function startLevel(i) {
   initAudio();
   sfx.click();
+  mode = 'level';
   current = i;
   paused = false;
   show('menu', false); show('result', false); show('pause', false);
@@ -139,6 +162,22 @@ function startLevel(i) {
   $('hud-level').textContent = `${LEVELS[i].name}・${LEVELS[i].bossName}`;
   game.startLevel(i, save.up);
   playMusic('level', Math.floor(i / 10));
+}
+
+// 無盡模式：從「目前解鎖的關卡往回 8 關」的難度開始
+function startEndless() {
+  initAudio();
+  sfx.click();
+  mode = 'endless';
+  paused = false;
+  show('menu', false); show('result', false); show('pause', false);
+  show('hud', true);
+  lastHudText = '';
+  const startI = Math.max(0, Math.min(save.unlocked, LEVELS.length) - 1 - ENDLESS.startBack);
+  $('hud-level').textContent = '∞ 無盡模式';
+  game.startEndless(save.up, startI);
+  current = startI;
+  playMusic('level', game.area);
 }
 
 function toMenu() {
@@ -156,10 +195,11 @@ function togglePause() {
   paused = !paused;
   show('pause', paused);
   if (paused) stopMusic();
-  else playMusic(game.boss && game.boss.hp > 0 ? 'boss' : 'level', Math.floor(current / 10));
+  else playMusic(game.boss && game.boss.hp > 0 ? 'boss' : 'level', game.area);
 }
 
 $('m-next').onclick = () => startLevel(Math.min(save.unlocked, LEVELS.length) - 1);
+$('m-endless').onclick = startEndless;
 $('m-mute').onclick = () => {
   save.muted = !save.muted;
   setMuted(save.muted);
@@ -179,7 +219,7 @@ window.addEventListener('pointerdown', () => {
   initAudio();
   if (!game.running && $('result').classList.contains('hidden')) playMusic('menu');
 }, { once: true });
-$('res-retry').onclick = () => startLevel(current);
+$('res-retry').onclick = () => (mode === 'endless' ? startEndless() : startLevel(current));
 $('res-next').onclick = () => startLevel(current + 1);
 $('res-menu').onclick = () => { sfx.click(); toMenu(); };
 $('btn-pause').onclick = togglePause;

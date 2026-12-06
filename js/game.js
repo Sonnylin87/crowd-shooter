@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import * as C from './config.js?v=7';
-import { sfx, vibrate, playMusic } from './audio.js?v=7';
+import * as C from './config.js?v=14';
+import { sfx, vibrate, playMusic } from './audio.js?v=14';
 
 const COL = {
   ally: new THREE.Color(0x2f7bff),
@@ -340,12 +340,8 @@ export class Game {
     m.instanceMatrix.needsUpdate = true;
   }
 
-  startLevel(idx, up) {
-    this.clear();
-    const L = C.LEVELS[idx];
-    this.L = L;
-    this.levelIdx = idx;
-    const th = L.theme;
+  applyTheme(th) {
+    this.theme = th;
     this.scene.background.setHex(th.bg);
     this.scene.fog.color.setHex(th.bg);
     this.groundMat.color.setHex(th.ground);
@@ -353,8 +349,86 @@ export class Game {
     // 手機以外的寬螢幕，遊戲兩旁的網頁背景也跟著場景換色
     const hex = n => '#' + n.toString(16).padStart(6, '0');
     document.body.style.background = `linear-gradient(${hex(th.bg)} 40%, ${hex(th.ground)})`;
+  }
+
+  startLevel(idx, up) {
+    this.clear();
+    const L = C.LEVELS[idx];
+    this.L = L;
+    this.levelIdx = idx;
+    this.endless = null;
+    this.area = Math.floor(idx / 10);
+    this.applyTheme(L.theme);
     const be = L.events.find(e => e.type === 'boss');
-    this.buildBoss(be.look, th.boss);
+    this.buildBoss(be.look, L.theme.boss);
+    this.setupSquad(up);
+  }
+
+  // 無盡模式：從第 startI 關的難度開始，一段一段即時產生，越跑越難，每隔幾段出一隻 Boss
+  startEndless(up, startI) {
+    this.clear();
+    this.L = { endless: true, events: [], scroll: 8, gruntHp: 1, bossT: Infinity };
+    this.levelIdx = startI;
+    this.endless = { i: startI, seg: 0, nextT: 0, bossN: 0, inBoss: false, nextAdd: 0, addK: 0, dist: 0, coins: 0, bosses: 0, segStart: 0, segLen: 18 };
+    this.area = Math.floor(startI / 10);
+    this.applyTheme(C.endlessSegment(startI, 0).theme);
+    this.setupSquad(up);
+  }
+
+  // 依時間順序插入事件（無盡模式會一直往後加）
+  pushEvent(e) {
+    const ev = this.L.events;
+    let k = ev.length;
+    while (k > this.evI && ev[k - 1].t > e.t) k--;
+    ev.splice(k, 0, e);
+  }
+
+  endlessTick() {
+    const E = this.endless, t = this.t;
+    // 已經處理過的事件丟掉，跑很久也不會越來越佔記憶體
+    if (this.evI > 200) { this.L.events.splice(0, this.evI); this.evI = 0; }
+    if (E.inBoss) {
+      // 打 Boss 期間持續有門和少量小兵
+      if (t >= E.nextAdd) {
+        const k = E.addK++;
+        this.pushEvent({ t, type: 'gate', left: k % 2 ? 'add10' : 'sub5', right: k % 2 ? 'div2' : 'add5' });
+        this.pushEvent({ t: t + 3, type: 'grunts', n: E.adds, x: k % 2 ? 1 : -1 });
+        E.nextAdd = t + 7;
+      }
+      return;
+    }
+    if (t < E.nextT) return;
+    if (E.seg > 0 && E.seg % C.ENDLESS.bossEvery === 0 && E.bossAt !== E.seg) {
+      E.bossAt = E.seg;
+      const be = C.endlessBoss(E.i, E.bossN, E.seg);
+      this.buildBoss(be.look, this.theme.boss);
+      E.adds = be.adds;
+      E.inBoss = true;
+      E.addK = 0;
+      E.nextAdd = t + 1;
+      this.pushEvent({ ...be, t });
+      return;
+    }
+    if (E.seg > 0) E.coins += C.levelCoins(E.i) * C.ENDLESS.segCoin;
+    const S = C.endlessSegment(E.i, E.seg);
+    const area = Math.floor(E.i / 10);
+    if (area !== this.area) {
+      this.area = area;
+      this.applyTheme(S.theme);
+      playMusic('level', area);
+      this.floatScreen(`進入${S.theme.name}`, 'gold');
+    }
+    this.L.scroll = S.scroll;
+    this.L.gruntHp = S.gruntHp;
+    for (const e of S.events) this.pushEvent({ ...e, t: t + e.t });
+    E.segStart = t; E.segLen = S.duration;
+    E.nextT = t + S.duration;
+    E.seg++;
+    this.levelIdx = E.i;
+    E.i += C.ENDLESS.step;
+  }
+
+  setupSquad(up) {
     this.t = 0; this.evI = 0; this.kills = 0;
     this.baseDmg = (1 + 0.1 * up.atk) / C.CROWD;
     this.baseInterval = C.BASE_FIRE_INTERVAL / (1 + 0.08 * up.rate);
@@ -398,6 +472,14 @@ export class Game {
       if (this.boss) progress += 0.2 * (1 - this.boss.hp / this.boss.maxHp);
     }
     const R = C.REWARD;
+    if (this.endless) {
+      const E = this.endless;
+      const segFrac = Math.min(1, (this.t - E.segStart) / E.segLen);
+      const coins = Math.round(E.coins + C.levelCoins(this.levelIdx) * C.ENDLESS.segCoin * segFrac + this.kills * R.perKill);
+      this.result = { coins, kills: this.kills, progress: 1, endless: true, dist: Math.floor(E.dist), bosses: E.bosses };
+      sfx.fail();
+      return;
+    }
     const coins = Math.round((R.base + R.perLevel * this.levelIdx) * (win ? 1 : R.failRatio * progress) + this.kills * R.perKill);
     this.result = { coins, kills: this.kills, progress };
     if (win) sfx.win(); else sfx.fail();
@@ -411,6 +493,7 @@ export class Game {
     this.t += dt;
 
     if (!this.ended) {
+      if (this.endless) { this.endlessTick(); this.endless.dist += sp * dt; }
       const ev = this.L.events;
       while (this.evI < ev.length && ev[this.evI].t <= this.t) this.spawnEvent(ev[this.evI++]);
     }
@@ -440,10 +523,19 @@ export class Game {
     }
 
     const b = this.boss;
+    const E = this.endless;
+    let progress = b ? b.hp / b.maxHp : Math.min(1, this.t / this.L.bossT);
+    if (E && !b) {
+      // 無盡模式：進度條 = 離下一隻 Boss 還有多遠
+      const segFrac = Math.min(1, (this.t - E.segStart) / E.segLen);
+      const done = E.seg === 0 ? 0 : ((E.seg - 1) % C.ENDLESS.bossEvery) + segFrac;
+      progress = Math.min(1, done / C.ENDLESS.bossEvery);
+    }
     this.hooks.hud({
       units: this.units.length,
       boss: !!b,
-      progress: b ? b.hp / b.maxHp : Math.min(1, this.t / this.L.bossT),
+      progress,
+      endless: E ? { dist: Math.floor(E.dist), bosses: E.bosses } : null,
     });
   }
 
@@ -531,7 +623,8 @@ export class Game {
   }
 
   openChest(c) {
-    this.buff[c.buff]++;
+    // 無盡模式寶箱開不完，每種增益最多疊 ENDLESS.buffCap 層
+    if (!this.endless || this.buff[c.buff] < C.ENDLESS.buffCap) this.buff[c.buff]++;
     for (const u of this.units) u.cd = Math.min(u.cd, this.fireInterval());
     const info = C.BUFFS[c.buff];
     this.floatAt(`${info.icon} ${info.label}`, this.centerX, 1.6, 0, 'gold');
@@ -665,7 +758,7 @@ export class Game {
     };
     this.boss.bar = this.boss.label.querySelector('i');
     sfx.boss();
-    playMusic('boss', Math.floor(this.levelIdx / 10));
+    playMusic('boss', this.area);
     this.floatScreen('⚠ BOSS 來襲', 'huge');
   }
 
@@ -691,7 +784,10 @@ export class Game {
       G.rotation.x -= dt * 3;
       G.position.set(b.x, b.y, b.z);
       this.bossMat.emissive.setHex(0x888888);
-      if (b.dying <= 0) { G.visible = false; b.label.remove(); }
+      if (b.dying <= 0) {
+        G.visible = false; b.label.remove();
+        if (this.endless) this.boss = null;   // 無盡模式：等下一隻
+      }
       return;
     }
     if (b.hp <= 0) return;
@@ -786,6 +882,18 @@ export class Game {
       vibrate(150);
       this.shake = 0.8;
       for (const e of this.enemies) this.killEnemy(e, 6);
+      const E = this.endless;
+      if (E) {
+        // 無盡模式：打倒 Boss 不結束，拿獎勵繼續跑
+        const bonus = C.levelCoins(E.i) * C.ENDLESS.bossCoin;
+        E.coins += bonus;
+        E.bosses++; E.bossN++;
+        E.inBoss = false;
+        E.nextT = this.t + 2;
+        this.floatScreen(`Boss 擊倒! +${Math.round(bonus)} 🪙`, 'gold');
+        playMusic('level', this.area);
+        return;
+      }
       this.floatScreen('勝利!', 'gold');
       this.finish(true);
     }
@@ -856,6 +964,7 @@ export class Game {
       if (add > 0) this.floatAt(`+${add}`, this.centerX, 1.6, 0, 'plus');
       if (extra > 0) {
         this.overflow += extra * C.OVERFLOW_ATK;
+        if (this.endless) this.overflow = Math.min(this.overflow, C.ENDLESS.overflowCap);
         this.floatAt(`ATK+${Math.round(extra * C.OVERFLOW_ATK * 100)}%`, this.centerX, 2.6, 0, 'gold');
       }
       sfx.join();
