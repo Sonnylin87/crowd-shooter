@@ -19,6 +19,14 @@ export const OVERFLOW_ATK = 0.01 / CROWD;   // 超過上限時每多 1 人加的
 export const BASE_FIRE_INTERVAL = 0.4;
 export const SLOT_SPACING = 0.33 / Math.sqrt(CROWD);   // 費馬螺旋陣型的間距（人多就排密一點）
 export const PERSON_SCALE = 0.6;      // 小人的繪製大小（人多所以縮小）
+export const ENEMY_DRAW = 1.5;        // 敵人畫大一點（只改外觀、不改碰撞，第一人稱才看得清楚）
+export const BIG_COUNT = 3;           // 每輪大個子數量（左中右）
+export const BIG_HP_EACH = 0.5;       // 每隻大個子的血量倍率（3 隻 × 0.5 = 總血量 1.5 倍）
+// 一輪的大個子：左中右錯開一點時間出發
+function pushBigs(ev, t, side, hp) {
+  const xs = BIG_COUNT === 1 ? [side * 1.2] : Array.from({ length: BIG_COUNT }, (_, j) => (j / (BIG_COUNT - 1) * 2 - 1) * 2.2 * side);
+  xs.forEach((x, j) => ev.push({ t: t + j * 0.6, type: 'big', x, hp: hp * (BIG_COUNT === 1 ? 1 : BIG_HP_EACH) }));
+}
 
 // 加人門：軍團走過哪一邊，就依那扇門改變人數
 export const GATE_OPS = {
@@ -82,7 +90,7 @@ function makeLevel(o) {
     ev.push({ t: t + 4 + o.cycle * 0.55, type: 'grunts', n, x: -side });
     const chest = c % 2 === 0 && o.chests[c / 2];
     if (chest) ev.push({ t: t + 6, type: 'chest', x: -side * 1.8, ...chest, hp: chest.hp * CHEST_HP_MULT });
-    if (c >= o.bigFrom) ev.push({ t: t + 4 + o.cycle * 0.8, type: 'big', x: side * 1.2, hp: o.bigHp + c * o.bigGrow });
+    if (c >= o.bigFrom) pushBigs(ev, t + 4 + o.cycle * 0.8, side, o.bigHp + c * o.bigGrow);
   }
   const bossT = o.cycles * o.cycle + 4;
   ev.push({ t: bossT, type: 'boss', ...o.boss });
@@ -290,7 +298,7 @@ export function endlessSegment(i, s) {
       const chest = o.chests[s % o.chests.length];
       ev.push({ t: t + 6, type: 'chest', x: -side * 1.8, ...chest, hp: chest.hp * CHEST_HP_MULT * m });
     }
-    ev.push({ t: t + 4 + o.cycle * 0.8, type: 'big', x: side * 1.2, hp: (o.bigHp + (2 + c) * o.bigGrow) * m });
+    pushBigs(ev, t + 4 + o.cycle * 0.8, side, (o.bigHp + (2 + c) * o.bigGrow) * m);
   }
   ev.sort((a, b) => a.t - b.t);
   return {

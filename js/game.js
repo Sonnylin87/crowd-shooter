@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import * as C from './config.js?v=15';
-import { sfx, vibrate, playMusic } from './audio.js?v=15';
+import * as C from './config.js?v=16';
+import { sfx, vibrate, playMusic } from './audio.js?v=16';
 
 const COL = {
   ally: new THREE.Color(0x2f7bff),
@@ -1137,7 +1137,7 @@ export class Game {
     const PS = C.PERSON_SCALE;
     for (const u of this.units) put(u.x, Math.abs(Math.sin(T * 12 + u.phase)) * 0.08, u.z, 0, PS, COL.ally);
     for (const e of this.enemies) {
-      put(e.x, Math.abs(Math.sin(T * 11 + e.phase)) * 0.1 * e.scale, e.z, 0.15, e.scale * PS, e.flash > 0 ? COL.white : COL.enemy);
+      put(e.x, Math.abs(Math.sin(T * 11 + e.phase)) * 0.1 * e.scale, e.z, 0.15, e.scale * PS * C.ENEMY_DRAW, e.flash > 0 ? COL.white : COL.enemy);
     }
     for (const c of this.corpses) {
       let col;
@@ -1145,7 +1145,7 @@ export class Game {
       else if (c.t < 0.1) col = COL.white;          // 受擊瞬間變白
       else col = tmpCol.copy(c.base).lerp(COL.gray, Math.min(1, (c.t - 0.1) * 3));
       const fade = c.t > c.life - 0.25 ? Math.max(0.01, (c.life - c.t) / 0.25) : 1;
-      put(c.x, c.y, c.z, c.rot, c.scale * fade * (c.gold ? 1 : PS), col);
+      put(c.x, c.y, c.z, c.rot, c.scale * fade * (c.gold ? 1 : PS * (c.base === COL.enemy ? C.ENEMY_DRAW : 1)), col);
     }
     m.count = k;
     m.instanceMatrix.needsUpdate = true;
@@ -1189,7 +1189,7 @@ export class Game {
       if (!e.label) continue;
       const hp = Math.ceil(e.hp);
       if (hp !== e.shown) { e.shown = hp; e.label.textContent = hp; }
-      this.placeLabel(e.label, e.x, 1.6, e.z);
+      this.placeLabel(e.label, e.x, 1.6 * C.ENEMY_DRAW, e.z);
     }
     const b = this.boss;
     if (b && b.dying <= 0 && b.hp > 0) {
