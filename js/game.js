@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import * as C from './config.js?v=14';
-import { sfx, vibrate, playMusic } from './audio.js?v=14';
+import * as C from './config.js?v=15';
+import { sfx, vibrate, playMusic } from './audio.js?v=15';
 
 const COL = {
   ally: new THREE.Color(0x2f7bff),
@@ -55,6 +55,9 @@ export class Game {
     this.camera = new THREE.PerspectiveCamera(60, 9 / 16, 0.1, 200);
     this.camBase = new THREE.Vector3(0, 14.5, 10.5);
     this.camLook = new THREE.Vector3(0, 0, -9);
+    // 第一人稱：鏡頭貼在軍團後方、跟著左右移動；camT 0＝俯視、1＝第一人稱（切換時平滑過渡）
+    this.fpv = false; this.camT = 0;
+    this.camPos = new THREE.Vector3(); this.camAim = new THREE.Vector3();
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f9a, 1.3));
     const sun = new THREE.DirectionalLight(0xffffff, 1.4);
     sun.position.set(4, 12, 8);
@@ -184,9 +187,12 @@ export class Game {
     // 比 9:16 更窄的手機：維持水平視野，跑道才不會被切掉
     const baseV = 60 * Math.PI / 180;
     const hHalf = Math.atan(Math.tan(baseV / 2) * (9 / 16));
-    this.camera.fov = aspect < 9 / 16 ? 2 * Math.atan(Math.tan(hHalf) / aspect) * 180 / Math.PI : 60;
+    this.baseFov = aspect < 9 / 16 ? 2 * Math.atan(Math.tan(hHalf) / aspect) * 180 / Math.PI : 60;
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
   }
+
+  setFpv(on) { this.fpv = on; }
 
   // ======================================================== 關卡流程
   clear() {
@@ -1097,11 +1103,22 @@ export class Game {
   render() {
     // 鏡頭震動
     const s = this.shake;
+    const goal = this.fpv && this.running ? 1 : 0;   // 選單、結算畫面維持俯視
+    this.camT += (goal - this.camT) * 0.12;
+    if (Math.abs(goal - this.camT) < 0.001) this.camT = goal;
+    const t = this.camT * this.camT * (3 - 2 * this.camT);   // 平滑曲線
+    // 第一人稱位置：軍團正後方、略高於小人頭頂，看向遠方跑道
+    const fx = this.centerX, fz = this.squadR() + 0.9;
+    this.camPos.set(fx, 1.5, fz).lerp(this.camBase, 1 - t);
+    this.camAim.set(fx * 0.6, 0.4, -30).lerp(this.camLook, 1 - t);
+    const ss = s * (1 - 0.5 * t);   // 第一人稱時震動減半，不然會暈
     this.camera.position.set(
-      this.camBase.x + (Math.random() - 0.5) * s,
-      this.camBase.y + (Math.random() - 0.5) * s,
-      this.camBase.z);
-    this.camera.lookAt(this.camLook);
+      this.camPos.x + (Math.random() - 0.5) * ss,
+      this.camPos.y + (Math.random() - 0.5) * ss,
+      this.camPos.z);
+    this.camera.lookAt(this.camAim);
+    const fov = this.baseFov + 15 * t;   // 第一人稱視角開大一點，看得到整條路寬
+    if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     this.camera.updateMatrixWorld();
 
     const m = this.people;

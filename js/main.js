@@ -1,7 +1,7 @@
-import { Game } from './game.js?v=14';
-import { LEVELS, UPGRADES, upgradeCost, MAX_UPGRADE, BOSS_NAMES, TRACK_HALF, ENDLESS } from './config.js?v=14';
-import { load, store } from './save.js?v=14';
-import { initAudio, setMuted, sfx, playMusic, stopMusic, setMusicOn } from './audio.js?v=14';
+import { Game } from './game.js?v=15';
+import { LEVELS, UPGRADES, upgradeCost, MAX_UPGRADE, BOSS_NAMES, TRACK_HALF, ENDLESS } from './config.js?v=15';
+import { load, store } from './save.js?v=15';
+import { initAudio, setMuted, sfx, playMusic, stopMusic, setMusicOn } from './audio.js?v=15';
 
 const $ = id => document.getElementById(id);
 const save = load();
@@ -88,6 +88,7 @@ const keys = new Set();
 window.addEventListener('keydown', e => {
   keys.add(e.key.toLowerCase());
   if (e.key === 'Escape' || e.key === 'p') togglePause();
+  if (e.key.toLowerCase() === 'v' && game.running) toggleView();
 });
 window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 
@@ -223,6 +224,16 @@ $('res-retry').onclick = () => (mode === 'endless' ? startEndless() : startLevel
 $('res-next').onclick = () => startLevel(current + 1);
 $('res-menu').onclick = () => { sfx.click(); toMenu(); };
 $('btn-pause').onclick = togglePause;
+// 視角切換：俯視 ⇄ 第一人稱（記在存檔）
+function toggleView() {
+  save.fpv = !save.fpv;
+  store(save);
+  game.setFpv(save.fpv);
+  $('btn-view').textContent = save.fpv ? '🗺️' : '👁️';
+}
+game.setFpv(!!save.fpv);
+$('btn-view').textContent = save.fpv ? '🗺️' : '👁️';
+$('btn-view').onclick = () => { sfx.click(); toggleView(); };
 $('pause-resume').onclick = togglePause;
 $('pause-quit').onclick = toMenu;
 document.addEventListener('visibilitychange', () => {
