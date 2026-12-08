@@ -1,7 +1,7 @@
-import { Game } from './game.js?v=17';
-import { LEVELS, UPGRADES, upgradeCost, MAX_UPGRADE, BOSS_NAMES, TRACK_HALF, ENDLESS } from './config.js?v=17';
-import { load, store } from './save.js?v=17';
-import { initAudio, setMuted, sfx, playMusic, stopMusic, setMusicOn } from './audio.js?v=17';
+import { Game } from './game.js?v=18';
+import { LEVELS, UPGRADES, upgradeCost, MAX_UPGRADE, BOSS_NAMES, TRACK_HALF, ENDLESS } from './config.js?v=18';
+import { load, store } from './save.js?v=18';
+import { initAudio, setMuted, sfx, playMusic, stopMusic, setMusicOn } from './audio.js?v=18';
 
 const $ = id => document.getElementById(id);
 const save = load();

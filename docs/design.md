@@ -19,6 +19,7 @@
 | 12-07 | 第一人稱 | 👁️ 按鈕／V 鍵切換視角 |
 | 12-07 | 大個子 | 敵人畫大 1.5 倍、每輪大個子 3 隻（還沒用 bot 驗證難度） |
 | 12-08 | Blender 模型 | 小兵改用 Blender 做的低多邊形模型（藍軍士兵、紅軍小怪），`?v=17` |
+| 12-08 | 魔王零件 | 魔王改用 Blender 零件庫組裝（肌肉、獠牙、彎角、寶石皇冠、狼牙球…），`?v=18` |
 
 ## 已定案的決定（2026-12-06 grill 討論）
 | 項目 | 決定 |
@@ -123,6 +124,12 @@ bot 依照最近一組門算 `GATE_OPS[op].apply(n)` 選較大的一邊。2026-1
 - `game.js`：我方、敵方各一個 InstancedMesh（`allyMesh`、`enemyMesh`），屍體跟原陣營；`loadCharacter` 非同步載入，失敗時維持膠囊；我方模型轉 180° 面向敵人
 - 在 Blender 視窗裡看（套遊戲藍/紅色）：`blender --python tools/blender/view_characters.py -- assets`
 - Blender 5.3 新材質預設沒有節點，腳本要自己建 Principled + Output
+
+### 魔王零件庫
+- `assets/boss_parts.glb`，由 `tools/blender/make_boss_parts.py` 產生；17 個零件（物件名字固定）：`body_box/body_round/body_capsule/belt/head_box/head_round/head_cone/horn/crown/arm/fist_box/fist_round/fist_spike/pad/back_spike/tail/tail_tip`
+- 每個零件在參數 = 1 時跟原本的 three.js 幾何體一樣大、中心在原點，`buildBoss` 的 `part(name, fallback, mirror)` 取出來再依 look 縮放；載入前／失敗時用 fallback 基本形狀
+- 角、肩甲往 +X 彎，左邊那支轉 180°（`mirror`）
+- 魔王主色、深色、皇冠金材質都開了 vertexColors，沒有頂點色的幾何體（天線等）在 `add()` 補白色，不然會變黑
 
 ## 尚未做／待確認
 - Blender 模型版還沒在手機上看效能

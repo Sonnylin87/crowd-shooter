@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import * as C from './config.js?v=17';
-import { sfx, vibrate, playMusic } from './audio.js?v=17';
+import * as C from './config.js?v=18';
+import { sfx, vibrate, playMusic } from './audio.js?v=18';
 
 const COL = {
   ally: new THREE.Color(0x2f7bff),
@@ -147,8 +147,8 @@ export class Game {
     };
     this.allyMesh = mkPeople();
     this.enemyMesh = mkPeople();
-    this.loadCharacter(this.allyMesh, 'assets/ally.glb?v=17', Math.PI);   // 模型臉朝 +Z，我方要轉過去面向敵人
-    this.loadCharacter(this.enemyMesh, 'assets/enemy.glb?v=17', 0);
+    this.loadCharacter(this.allyMesh, 'assets/ally.glb?v=18', Math.PI);   // 模型臉朝 +Z，我方要轉過去面向敵人
+    this.loadCharacter(this.enemyMesh, 'assets/enemy.glb?v=18', 0);
 
     // 子彈
     this.bulletMat = new THREE.MeshBasicMaterial({ color: 0xffd23f });
@@ -171,8 +171,9 @@ export class Game {
     S.add(this.warn);
 
     // Boss 模型：每關進場時依 look 重新組裝（buildBoss）
-    this.bossMat = new THREE.MeshLambertMaterial({ color: 0xc62828, emissive: 0x000000 });
-    this.bossDark = new THREE.MeshLambertMaterial({ color: 0x7a1414 });
+    this.bossMat = new THREE.MeshLambertMaterial({ color: 0xc62828, emissive: 0x000000, vertexColors: true, flatShading: true });
+    this.bossDark = new THREE.MeshLambertMaterial({ color: 0x7a1414, vertexColors: true, flatShading: true });
+    this.loadBossParts('assets/boss_parts.glb?v=18');
     this.bossEye = new THREE.MeshBasicMaterial({ color: 0xfff27a });
     const bg = new THREE.Group();
     bg.visible = false;
@@ -236,6 +237,19 @@ export class Game {
   }
 
   // 依 config 的 look 組出這一關的魔王（大小維持跟原本差不多，碰撞與血條位置不用改）
+  // 魔王零件庫（Blender 做的 assets/boss_parts.glb，tools/blender/make_boss_parts.py），載入前／失敗時用原本的幾何體
+  loadBossParts(url) {
+    this.bossParts = new Map();
+    new GLTFLoader().load(url, gltf => {
+      gltf.scene.traverse(o => {
+        if (!o.isMesh) return;
+        const g = o.geometry.clone();
+        g.applyMatrix4(o.matrixWorld);
+        this.bossParts.set(o.name, g);
+      });
+    }, undefined, err => console.warn('魔王零件載入失敗，改用基本形狀：', url, err));
+  }
+
   buildBoss(look, baseColor) {
     const G = this.bossGroup;
     for (const c of [...G.children]) { G.remove(c); c.geometry.dispose(); }
@@ -244,19 +258,30 @@ export class Game {
     D.color.copy(M.color).multiplyScalar(0.55);
     E.color.setHex(look.eyeColor);
     const add = (geo, mat, x, y, z, rz = 0, rx = 0) => {
+      // 主色／深色材質有開頂點色，沒有頂點色的幾何體補白色，不然會變黑
+      if (mat.vertexColors && !geo.attributes.color) {
+        geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3).fill(1), 3));
+      }
       const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, 0, rz); G.add(m); return m;
+    };
+    // 取零件：有 Blender 零件就用它（複製一份），沒有就用 fallback 的基本形狀；mirror 給左邊用（轉 180°）
+    const part = (name, fallback, mirror = false) => {
+      const src = this.bossParts && this.bossParts.get(name);
+      const g = src ? src.clone() : fallback();
+      if (mirror) g.rotateY(Math.PI);
+      return g;
     };
     const w = look.bodyW;
     // 身體
-    if (look.body === 'box') add(new THREE.BoxGeometry(1.7 * w, 2.2, 1.3), M, 0, 1.55, 0);
-    else if (look.body === 'round') add(new THREE.SphereGeometry(1.1 * w, 16, 12), M, 0, 1.6, 0);
-    else add(new THREE.CapsuleGeometry(0.9 * w, 1.2, 4, 12), M, 0, 1.5, 0);
-    if (look.belt) add(new THREE.CylinderGeometry(0.95 * w, 0.95 * w, 0.25, 16), D, 0, 1.15, 0);
+    if (look.body === 'box') add(part('body_box', () => new THREE.BoxGeometry(1.7, 2.2, 1.3)).scale(w, 1, 1), M, 0, 1.55, 0);
+    else if (look.body === 'round') add(part('body_round', () => new THREE.SphereGeometry(1.1, 16, 12)).scale(w, w, w), M, 0, 1.6, 0);
+    else add(part('body_capsule', () => new THREE.CapsuleGeometry(0.9, 1.2, 4, 12)).scale(w, 1, w), M, 0, 1.5, 0);
+    if (look.belt) add(part('belt', () => new THREE.CylinderGeometry(0.95, 0.95, 0.25, 16)).scale(w, 1, w), D, 0, 1.15, 0);
     // 頭
     const hs = 0.62 * look.headS, hy = 2.7 + hs * 0.55;
-    if (look.head === 'box') add(new THREE.BoxGeometry(hs * 1.7, hs * 1.5, hs * 1.5), M, 0, hy, 0);
-    else if (look.head === 'cone') add(new THREE.ConeGeometry(hs * 1.05, hs * 2.1, 10), M, 0, hy + 0.15, 0);
-    else add(new THREE.SphereGeometry(hs, 14, 10), M, 0, hy, 0);
+    if (look.head === 'box') add(part('head_box', () => new THREE.BoxGeometry(1.7, 1.5, 1.5)).scale(hs, hs, hs), M, 0, hy, 0);
+    else if (look.head === 'cone') add(part('head_cone', () => new THREE.ConeGeometry(1.05, 2.1, 10)).scale(hs, hs, hs), M, 0, hy + 0.15, 0);
+    else add(part('head_round', () => new THREE.SphereGeometry(1, 14, 10)).scale(hs, hs, hs), M, 0, hy, 0);
     // 眼睛
     const ex = look.eyes === 1 ? [0] : look.eyes === 2 ? [-0.22, 0.22] : [-0.28, 0, 0.28];
     const er = look.eyes === 1 ? 0.17 : 0.1;
@@ -265,12 +290,16 @@ export class Game {
     const top = hy + hs * (look.head === 'cone' ? 1.1 : 0.85), hl = 0.5 * look.hornLen;
     if (look.horns === 'two' || look.horns === 'four') {
       const xs = look.horns === 'two' ? [-1, 1] : [-1, -0.45, 0.45, 1];
-      for (const sx of xs) add(new THREE.ConeGeometry(0.13, hl, 8), D, sx * hs * 0.6, top - 0.1 + hl / 2, 0, -sx * 0.45);
+      for (const sx of xs) add(part('horn', () => new THREE.ConeGeometry(0.13, 1, 8), sx < 0).scale(1, hl, 1), D, sx * hs * 0.6, top - 0.1 + hl / 2, 0, -sx * 0.45);
     } else if (look.horns === 'crown') {
-      add(new THREE.CylinderGeometry(hs * 0.75, hs * 0.75, 0.22, 12), this.gateCrownMat || (this.gateCrownMat = new THREE.MeshLambertMaterial({ color: 0xffc83d })), 0, top, 0);
-      for (let k = 0; k < 5; k++) {
-        const a = k / 5 * Math.PI * 2;
-        add(new THREE.ConeGeometry(0.1, 0.38, 6), this.gateCrownMat, Math.sin(a) * hs * 0.7, top + 0.28, Math.cos(a) * hs * 0.7);
+      const gold = this.gateCrownMat || (this.gateCrownMat = new THREE.MeshLambertMaterial({ color: 0xffc83d, vertexColors: true, flatShading: true }));
+      if (this.bossParts && this.bossParts.has('crown')) add(part('crown').scale(hs, 1, hs), gold, 0, top, 0);
+      else {
+        add(new THREE.CylinderGeometry(hs * 0.75, hs * 0.75, 0.22, 12), gold, 0, top, 0);
+        for (let k = 0; k < 5; k++) {
+          const a = k / 5 * Math.PI * 2;
+          add(new THREE.ConeGeometry(0.1, 0.38, 6), gold, Math.sin(a) * hs * 0.7, top + 0.28, Math.cos(a) * hs * 0.7);
+        }
       }
     } else if (look.horns === 'antenna') {
       for (const sx of [-1, 1]) {
@@ -281,20 +310,20 @@ export class Game {
     // 手臂與拳頭
     const al = 1.1 * look.armL, ax = 1.05 + 0.25 * w;
     for (const sx of [-1, 1]) {
-      add(new THREE.CapsuleGeometry(0.3, al, 3, 8), M, sx * ax, 1.75, 0, sx * 0.25);
+      add(part('arm', () => new THREE.CapsuleGeometry(0.3, 1.1, 3, 8)).scale(1, (al + 0.6) / 1.7, 1), M, sx * ax, 1.75, 0, sx * 0.25);
       const fy = 1.75 - al * 0.62;
       const fx = sx * (ax + al * 0.15);
-      if (look.fist === 'box') add(new THREE.BoxGeometry(0.7, 0.7, 0.7), D, fx, fy, 0);
-      else if (look.fist === 'spike') add(new THREE.IcosahedronGeometry(0.46, 0), D, fx, fy, 0);
-      else add(new THREE.SphereGeometry(0.42, 10, 8), D, fx, fy, 0);
-      if (look.pads) add(new THREE.SphereGeometry(0.45, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), D, sx * (ax - 0.15), 2.45, 0);
+      if (look.fist === 'box') add(part('fist_box', () => new THREE.BoxGeometry(0.7, 0.7, 0.7)), D, fx, fy, 0);
+      else if (look.fist === 'spike') add(part('fist_spike', () => new THREE.IcosahedronGeometry(0.46, 0)), D, fx, fy, 0);
+      else add(part('fist_round', () => new THREE.SphereGeometry(0.42, 10, 8)), D, fx, fy, 0);
+      if (look.pads) add(part('pad', () => new THREE.SphereGeometry(0.45, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), sx < 0), D, sx * (ax - 0.15), 2.45, 0);
     }
     // 背上的刺
-    if (look.spikes) for (let k = 0; k < 3; k++) add(new THREE.ConeGeometry(0.16, 0.55, 6), D, 0, 1.2 + k * 0.6, -0.85 * w, 0, -0.6);
+    if (look.spikes) for (let k = 0; k < 3; k++) add(part('back_spike', () => new THREE.ConeGeometry(0.16, 0.55, 6)), D, 0, 1.2 + k * 0.6, -0.85 * w, 0, -0.6);
     // 尾巴
     if (look.tail) {
-      add(new THREE.CapsuleGeometry(0.16, 1.1, 3, 6), M, 0, 0.6, -1.1 * w, 0, 1.1);
-      add(new THREE.ConeGeometry(0.2, 0.4, 6), D, 0, 0.3, -1.75 * w, 0, -1.6);
+      add(part('tail', () => new THREE.CapsuleGeometry(0.16, 1.1, 3, 6)), M, 0, 0.6, -1.1 * w, 0, 1.1);
+      add(part('tail_tip', () => new THREE.ConeGeometry(0.2, 0.4, 6)), D, 0, 0.3, -1.75 * w, 0, -1.6);
     }
   }
 
