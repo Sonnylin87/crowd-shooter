@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
   <title>藍軍突擊</title>
-  <link rel="stylesheet" href="style.css?v=18">
+  <link rel="stylesheet" href="style.css?v=19">
   <script type="importmap">
   {
     "imports": {
@@ -33,8 +33,10 @@
       <h1>藍軍突擊</h1>
       <p class="sub">左右滑動，帶領藍軍守住防線</p>
       <div class="coins">🪙 <span id="m-coins">0</span></div>
+      <div id="m-shards" class="shards"></div>
       <button id="m-next"></button>
       <button id="m-endless"></button>
+      <button id="m-story">📖 劇情</button>
       <h3>永久升級</h3>
       <div id="m-ups" class="ups"></div>
       <h3>選關</h3>
@@ -55,6 +57,31 @@
       </div>
     </div>
 
+    <div id="storylist" class="screen hidden">
+      <h2>📖 劇情</h2>
+      <div id="sl-list" class="storylist"></div>
+      <button id="sl-back" class="secondary">返回</button>
+    </div>
+
+    <div id="prompt" class="screen hidden">
+      <h2 id="pr-title"></h2>
+      <p id="pr-text" class="sub"></p>
+      <div class="btns">
+        <button id="pr-yes"></button>
+        <button id="pr-no" class="secondary"></button>
+      </div>
+    </div>
+
+    <div id="story" class="hidden">
+      <div id="story-card" class="hidden"><small id="sc-title"></small><b id="sc-name"></b></div>
+      <button id="story-skip" class="small">跳過 ⏭</button>
+      <div id="story-box" class="hidden">
+        <img id="sb-face" alt="">
+        <div class="sb-main"><div id="sb-name"></div><div id="sb-text"></div></div>
+        <div id="sb-next">▼</div>
+      </div>
+    </div>
+
     <div id="pause" class="screen hidden">
       <h2>暫停</h2>
       <div class="btns">
@@ -63,6 +90,6 @@
       </div>
     </div>
   </div>
-  <script type="module" src="js/main.js?v=18"></script>
+  <script type="module" src="js/main.js?v=19"></script>
 </body>
 </html>

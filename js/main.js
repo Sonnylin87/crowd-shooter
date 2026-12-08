@@ -1,12 +1,35 @@
-import { Game } from './game.js?v=18';
-import { LEVELS, UPGRADES, upgradeCost, MAX_UPGRADE, BOSS_NAMES, TRACK_HALF, ENDLESS } from './config.js?v=18';
-import { load, store } from './save.js?v=18';
-import { initAudio, setMuted, sfx, playMusic, stopMusic, setMusicOn } from './audio.js?v=18';
+import { Game } from './game.js?v=19';
+import { LEVELS, UPGRADES, upgradeCost, MAX_UPGRADE, BOSS_NAMES, TRACK_HALF, ENDLESS } from './config.js?v=19';
+import { load, store } from './save.js?v=19';
+import { initAudio, setMuted, sfx, playMusic, stopMusic, setMusicOn } from './audio.js?v=19';
+import { CHAPTERS, ENDING, RETURNING_PROMPT } from './story.js?v=19';
+import { playStory, redFor } from './storyplay.js?v=19';
 
 const $ = id => document.getElementById(id);
 const save = load();
 setMuted(save.muted);
 setMusicOn(save.music !== false);
+
+// ---------------------------------------------------- 劇情進度
+// save.seen：看過的劇情（'i0' 第一章開場、'o0' 第一章收尾…、'end' 結局）；save.beatFinal：打倒過第 100 關
+const areaCount = CHAPTERS.length;
+const areaOf = i => Math.floor(i / 10);
+const kingBeaten = a => (a < areaCount - 1 ? save.unlocked >= a * 10 + 11 : !!save.beatFinal);
+const shards = () => { let n = 0; for (let a = 0; a < areaCount; a++) if (kingBeaten(a)) n++; return n; };
+const seen = k => save.seen.includes(k);
+const markSeen = k => { if (!seen(k)) save.seen.push(k); };
+let returningPlayer = false;
+if (!Array.isArray(save.seen)) {
+  // 有劇情之前就在玩的老玩家：走過的章節直接算看過（不自動補播），目前所在區的開場留著；第一次打開時問要不要從頭看
+  save.seen = [];
+  if (save.unlocked > 1) {
+    returningPlayer = true;
+    const cur = areaOf(Math.min(save.unlocked, LEVELS.length) - 1);
+    for (let a = 0; a < cur; a++) markSeen('i' + a);
+    for (let a = 0; a < areaCount; a++) if (kingBeaten(a)) markSeen('o' + a);
+  }
+  store(save);
+}
 
 const app = $('app');
 let current = 0;
@@ -44,19 +67,42 @@ const game = new Game($('c'), $('labels'), {
       stopMusic();
       return;
     }
-    if (win) save.unlocked = Math.max(save.unlocked, Math.min(LEVELS.length, current + 2));
-    store(save);
     const last = current === LEVELS.length - 1;
-    $('res-title').textContent = win ? (last ? '全部通關！' : '勝利！') : '全軍覆沒';
-    $('res-title').style.color = win ? '#ffd23f' : '#ff5252';
-    $('res-info').textContent = `擊倒 ${res.kills} 個敵人`;
-    $('res-coins').textContent = `+${res.coins} 🪙`;
-    show('res-next', win && !last);
+    if (win) save.unlocked = Math.max(save.unlocked, Math.min(LEVELS.length, current + 2));
+    if (win && last) save.beatFinal = true;
+    // 第一次打倒巨人王：先播該章收尾（第 100 關播結局），再出結算畫面
+    let segs = [];
+    if (win && current % 10 === 9) {
+      const a = areaOf(current);
+      if (last && !seen('end')) { markSeen('end'); segs = [{ kind: 'ending', area: a }]; }
+      else if (!last && !seen('o' + a)) { markSeen('o' + a); segs = [{ kind: 'outro', area: a }]; }
+    }
+    store(save);
+    const showResult = () => {
+      $('res-title').textContent = win ? (last ? '全部通關！' : '勝利！') : '全軍覆沒';
+      $('res-title').style.color = win ? '#ffd23f' : '#ff5252';
+      $('res-info').textContent = `擊倒 ${res.kills} 個敵人`;
+      $('res-coins').textContent = `+${res.coins} 🪙`;
+      show('res-next', win && !last);
+      show('result', true);
+    };
     show('hud', false);
-    show('result', true);
     stopMusic();
+    if (segs.length) runStory(segs, showResult);
+    else showResult();
   },
 });
+
+// 播劇情：藏掉其他畫面，播完收掉劇情場景、天空回到目前進度，再做 after
+function runStory(segs, after) {
+  show('menu', false); show('result', false); show('hud', false); show('storylist', false); show('prompt', false);
+  playMusic('menu');
+  playStory(game, segs, () => {
+    game.endStory();
+    game.setSkyRed(redFor(shards()), true);
+    after();
+  }, sfx);
+}
 
 // ---------------------------------------------------- 版面
 function layout() {
@@ -121,6 +167,7 @@ function renderMenu() {
     }
     lv.appendChild(grid);
   }
+  $('m-shards').textContent = `💎 藍天碎片 ${shards()}/10`;
   $('m-next').textContent = `▶ 繼續：第 ${Math.min(save.unlocked, LEVELS.length)} 關`;
   $('m-endless').innerHTML = `∞ 無盡模式<small>${save.endlessBest ? `最高 ${save.endlessBest} 公尺` : '越跑越難，看你撐多遠'}</small>`;
 
@@ -152,10 +199,23 @@ function renderMenu() {
   $('m-music').textContent = save.music === false ? '🎵 音樂：關' : '🎵 音樂：開';
 }
 
+// 進到某一區的任何一關，如果那一章的開場還沒看過就先播
 function startLevel(i) {
   initAudio();
   sfx.click();
+  const a = areaOf(i);
+  if (!seen('i' + a)) {
+    markSeen('i' + a);
+    store(save);
+    runStory([{ kind: 'intro', area: a }], () => beginLevel(i));
+    return;
+  }
+  beginLevel(i);
+}
+
+function beginLevel(i) {
   mode = 'level';
+  game.setSkyRed(redFor(shards()), true);
   current = i;
   paused = false;
   show('menu', false); show('result', false); show('pause', false);
@@ -176,6 +236,7 @@ function startEndless() {
   lastHudText = '';
   const startI = Math.max(0, Math.min(save.unlocked, LEVELS.length) - 1 - ENDLESS.startBack);
   $('hud-level').textContent = '∞ 無盡模式';
+  game.setSkyRed(0, true);   // 無盡模式不跟劇情，天空維持原色
   game.startEndless(save.up, startI);
   current = startI;
   playMusic('level', game.area);
@@ -184,8 +245,9 @@ function startEndless() {
 function toMenu() {
   game.running = false;
   game.clear();
+  game.setSkyRed(redFor(shards()), true);
   paused = false;
-  show('result', false); show('pause', false); show('hud', false);
+  show('result', false); show('pause', false); show('hud', false); show('storylist', false); show('prompt', false);
   renderMenu();
   show('menu', true);
   playMusic('menu');
@@ -256,7 +318,65 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+// ---------------------------------------------------- 📖 劇情（重看已解鎖的章節）
+function renderStoryList() {
+  const box = $('sl-list');
+  box.innerHTML = '';
+  const addRow = (title, sub, btns) => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.innerHTML = `<div class="t">${title}<small>${sub}</small></div>`;
+    for (const [label, ok, segs] of btns) {
+      const b = document.createElement('button');
+      b.textContent = ok ? label : '🔒';
+      b.disabled = !ok;
+      b.onclick = () => { initAudio(); sfx.click(); runStory(segs, () => { toMenu(); openStoryList(); }); };
+      row.appendChild(b);
+    }
+    box.appendChild(row);
+  };
+  CHAPTERS.forEach((ch, a) => {
+    const btns = [['開場', save.unlocked >= a * 10 + 1, [{ kind: 'intro', area: a }]]];
+    if (ch.outro.length) btns.push(['收尾', kingBeaten(a), [{ kind: 'outro', area: a }]]);
+    addRow(`${ch.title}　${ch.name}`, LEVELS[a * 10].theme.name, btns);
+  });
+  addRow(`${ENDING.title}　${ENDING.name}`, '打倒赤天大魔王後', [['觀看', !!save.beatFinal, [{ kind: 'ending', area: areaCount - 1 }]]]);
+}
+function openStoryList() {
+  renderStoryList();
+  show('menu', false);
+  show('storylist', true);
+}
+$('m-story').onclick = () => { initAudio(); sfx.click(); openStoryList(); };
+$('sl-back').onclick = () => { sfx.click(); show('storylist', false); renderMenu(); show('menu', true); };
+
+// ---------------------------------------------------- 老玩家：第一次看到劇情功能時問要不要從頭看
+function askReturning() {
+  $('pr-title').textContent = RETURNING_PROMPT.title;
+  $('pr-text').textContent = RETURNING_PROMPT.text;
+  $('pr-yes').textContent = RETURNING_PROMPT.yes;
+  $('pr-no').textContent = RETURNING_PROMPT.no;
+  show('menu', false);
+  show('prompt', true);
+  $('pr-no').onclick = () => { initAudio(); sfx.click(); toMenu(); };
+  $('pr-yes').onclick = () => {
+    initAudio(); sfx.click();
+    // 從開場播到目前所在的章節（含已打倒巨人王的收尾、打完第 100 關的結局）
+    const cur = areaOf(Math.min(save.unlocked, LEVELS.length) - 1);
+    const segs = [];
+    for (let a = 0; a <= cur; a++) {
+      segs.push({ kind: 'intro', area: a }); markSeen('i' + a);
+      if (a < areaCount - 1 && kingBeaten(a)) { segs.push({ kind: 'outro', area: a }); markSeen('o' + a); }
+    }
+    if (save.beatFinal) { segs.push({ kind: 'ending', area: areaCount - 1 }); markSeen('end'); }
+    store(save);
+    runStory(segs, toMenu);
+  };
+}
+
+game.setSkyRed(redFor(shards()), true);
 renderMenu();
+if (returningPlayer) askReturning();
 requestAnimationFrame(frame);
 
 // 方便在 console 測試

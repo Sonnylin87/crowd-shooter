@@ -16,11 +16,12 @@ def reset():
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 def shade(obj, v):
-    """整個物件塗上灰階頂點色 v"""
+    """整個物件塗上頂點色：v 是灰階數字，或 (r, g, b)（阿布用真的顏色）"""
     me = obj.data
     attr = me.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')
+    c = (v, v, v) if isinstance(v, (int, float)) else v
     for d in attr.data:
-        d.color = (v, v, v, 1.0)
+        d.color = (*c, 1.0)
 
 def part(kind, v, loc, size, rot=(0, 0, 0), **kw):
     """kind: box / sphere / cyl / cone；size 是 (x, y, z) 尺寸"""
@@ -33,7 +34,7 @@ def part(kind, v, loc, size, rot=(0, 0, 0), **kw):
     elif kind == 'cyl':
         bpy.ops.mesh.primitive_cylinder_add(vertices=kw.get('seg', 6), radius=0.5, depth=1)
     elif kind == 'cone':
-        bpy.ops.mesh.primitive_cone_add(vertices=kw.get('seg', 5), radius1=0.5, radius2=0, depth=1)
+        bpy.ops.mesh.primitive_cone_add(vertices=kw.get('seg', 5), radius1=0.5, radius2=0.5 * kw.get('top', 0), depth=1)
     o = bpy.context.active_object
     o.scale = size
     o.rotation_euler = [math.radians(a) for a in rot]
@@ -120,6 +121,46 @@ def build_enemy():
     P.append(part('box', 0.25, (0, -0.29, 1.22), (0.26, 0.03, 0.05)))
     return finish('enemy', P)
 
+# ------------------------------------------------------------ 副官阿布（劇情主角，真的顏色，不乘隊伍色）
+def build_abu():
+    SKIN, NAVY, BLUE, BOOT = (0.98, 0.8, 0.66), (0.12, 0.2, 0.45), (0.22, 0.45, 0.95), (0.18, 0.12, 0.08)
+    P = []
+    for sx in (-1, 1):
+        P.append(part('box', BOOT, (sx * 0.13, -0.03, 0.08), (0.17, 0.26, 0.16)))
+        P.append(part('box', NAVY, (sx * 0.13, 0, 0.42), (0.17, 0.19, 0.56)))
+    P.append(part('box', BLUE, (0, 0, 0.98), (0.5, 0.32, 0.6)))
+    P.append(part('box', (0.35, 0.22, 0.12), (0, 0, 0.72), (0.52, 0.34, 0.09)))     # 皮帶
+    P.append(part('box', (1.0, 0.82, 0.25), (0, -0.165, 0.72), (0.1, 0.03, 0.07)))  # 皮帶扣
+    P.append(part('box', (0.95, 0.8, 0.25), (-0.13, -0.165, 1.12), (0.08, 0.02, 0.08)))   # 胸前徽章
+    # 背上的無線電＋天線（紅色球）
+    P.append(part('box', (0.32, 0.38, 0.22), (0, 0.24, 1.0), (0.36, 0.16, 0.44)))
+    P.append(part('box', (0.12, 0.12, 0.12), (0.08, 0.33, 1.06), (0.08, 0.02, 0.1)))
+    P.append(part('cyl', (0.15, 0.15, 0.15), (0.12, 0.26, 1.48), (0.02, 0.02, 0.6), seg=5))
+    P.append(part('sphere', (0.95, 0.2, 0.2), (0.12, 0.26, 1.8), (0.06, 0.06, 0.06), seg=6, rings=4))
+    # 左手放下、右手舉起拿珍奶
+    P.append(part('box', BLUE, (-0.32, 0, 0.98), (0.13, 0.15, 0.42), rot=(0, 8, 0)))
+    P.append(part('sphere', SKIN, (-0.35, 0, 0.74), (0.12, 0.12, 0.12), seg=6, rings=4))
+    P.append(part('box', BLUE, (0.33, -0.08, 1.12), (0.13, 0.15, 0.4), rot=(-35, 0, -20)))
+    P.append(part('sphere', SKIN, (0.4, -0.2, 1.3), (0.12, 0.12, 0.12), seg=6, rings=4))
+    # 珍奶：杯子（上寬下窄）、黑珍珠、白蓋、粉紅吸管
+    P.append(part('cone', (0.86, 0.68, 0.48), (0.42, -0.24, 1.4), (0.17, 0.17, 0.3), rot=(180, 0, 0), seg=8, top=0.75))
+    for k in range(5):
+        a = k * 1.256
+        P.append(part('sphere', (0.06, 0.04, 0.04), (0.42 + math.cos(a) * 0.05, -0.24 + math.sin(a) * 0.05, 1.3), (0.045, 0.045, 0.045), seg=5, rings=3))
+    P.append(part('cyl', (0.97, 0.97, 0.97), (0.42, -0.24, 1.56), (0.18, 0.18, 0.03), seg=8))
+    P.append(part('cyl', (0.95, 0.35, 0.5), (0.45, -0.24, 1.68), (0.025, 0.025, 0.26), rot=(0, 15, 0), seg=5))
+    # 頭：臉、眼睛、腮紅、笑嘴
+    P.append(part('sphere', SKIN, (0, 0, 1.48), (0.36, 0.34, 0.36), seg=10, rings=6))
+    for sx in (-1, 1):
+        P.append(part('box', (0.05, 0.05, 0.08), (sx * 0.08, -0.165, 1.5), (0.04, 0.02, 0.07)))
+        P.append(part('box', (1.0, 0.55, 0.55), (sx * 0.13, -0.15, 1.43), (0.06, 0.02, 0.03)))
+    P.append(part('box', (0.45, 0.12, 0.12), (0, -0.17, 1.4), (0.08, 0.02, 0.025)))
+    # 貝雷帽（深藍、歪一邊）＋金色帽徽
+    P.append(part('cyl', (0.1, 0.18, 0.5), (0.04, 0.0, 1.64), (0.42, 0.4, 0.08), rot=(0, -12, 0), seg=10))
+    P.append(part('sphere', (0.1, 0.18, 0.5), (0.08, 0.0, 1.68), (0.36, 0.34, 0.1), rot=(0, -12, 0), seg=10, rings=4))
+    P.append(part('box', (1.0, 0.8, 0.2), (-0.08, -0.17, 1.66), (0.07, 0.02, 0.07), rot=(0, 45, 0)))
+    return finish('abu', P)
+
 # ------------------------------------------------------------ 輸出
 import os
 reset()
@@ -128,6 +169,9 @@ export(a, os.path.join(OUT, 'ally.glb'))
 reset()
 e = build_enemy()
 export(e, os.path.join(OUT, 'enemy.glb'))
+reset()
+ab = build_abu()
+export(ab, os.path.join(OUT, 'abu.glb'))
 
 # ------------------------------------------------------------ 預覽圖（藍 x3、紅 x3）
 if PREVIEW:

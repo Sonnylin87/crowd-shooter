@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import * as C from './config.js?v=18';
-import { sfx, vibrate, playMusic } from './audio.js?v=18';
+import * as C from './config.js?v=19';
+import { sfx, vibrate, playMusic } from './audio.js?v=19';
 
 const COL = {
   ally: new THREE.Color(0x2f7bff),
@@ -14,6 +14,14 @@ const PEOPLE_CAP = 6000;
 const DECO_N = 70;          // 兩旁裝飾物數量
 const DECO_FAR = -115, DECO_NEAR = 10;
 const tmpCol = new THREE.Color();
+const SKY_RED = new THREE.Color(0xff9fb2);   // 藍天被偷時天空混進去的粉紅色
+const SKY_BLUE = new THREE.Color(0x7ec4ff);  // 結局恢復的藍天
+const STORY_SHOTS = {   // 劇情鏡頭：[位置, 看向]
+  wide: [[0, 3.0, 9.5], [0, 1.6, -3]],
+  abu:  [[-0.4, 1.75, 5.4], [-1.3, 1.1, 1.8]],
+  boss: [[0.8, 2.7, 1.2], [1.3, 2.5, -6.5]],
+  holo: [[0, 1.8, 7], [0, 6.5, -20]],
+};
 const dummy = new THREE.Object3D();
 const v3 = new THREE.Vector3();
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -74,6 +82,9 @@ export class Game {
     this.centerX = 0; this.targetX = 0;
     this.gateId = 0;
     this.mergeI = 0;
+    this.skyRed = 0; this.skyCur = 0;   // 劇情：藍天被偷的粉紅色調（0＝原色），skyCur 慢慢追 skyRed
+    this.skyBlue = 0; this.skyBlueCur = 0;   // 結局：天空變成真正的藍色（1＝全藍）
+    this.story = null;                  // 劇情場景進行中時：{ shot, abuTalk, bossBase }
 
     this.buildWorld();
   }
@@ -147,8 +158,21 @@ export class Game {
     };
     this.allyMesh = mkPeople();
     this.enemyMesh = mkPeople();
-    this.loadCharacter(this.allyMesh, 'assets/ally.glb?v=18', Math.PI);   // 模型臉朝 +Z，我方要轉過去面向敵人
-    this.loadCharacter(this.enemyMesh, 'assets/enemy.glb?v=18', 0);
+    this.loadCharacter(this.allyMesh, 'assets/ally.glb?v=19', Math.PI);   // 模型臉朝 +Z，我方要轉過去面向敵人
+    this.loadCharacter(this.enemyMesh, 'assets/enemy.glb?v=19', 0);
+
+    // 副官阿布（劇情用，單獨一個模型、真的顏色）
+    this.abu = new THREE.Mesh(person, new THREE.MeshLambertMaterial({ color: 0x4d8dff }));
+    this.abu.visible = false;
+    S.add(this.abu);
+    new GLTFLoader().load('assets/abu.glb?v=19', gltf => {
+      gltf.scene.traverse(o => {
+        if (!o.isMesh || this.abu.material.vertexColors) return;
+        const g = o.geometry.clone(); g.applyMatrix4(o.matrixWorld);
+        this.abu.geometry = g;
+        this.abu.material = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, flatShading: true });
+      });
+    }, undefined, err => console.warn('阿布模型載入失敗：', err));
 
     // 子彈
     this.bulletMat = new THREE.MeshBasicMaterial({ color: 0xffd23f });
@@ -173,7 +197,7 @@ export class Game {
     // Boss 模型：每關進場時依 look 重新組裝（buildBoss）
     this.bossMat = new THREE.MeshLambertMaterial({ color: 0xc62828, emissive: 0x000000, vertexColors: true, flatShading: true });
     this.bossDark = new THREE.MeshLambertMaterial({ color: 0x7a1414, vertexColors: true, flatShading: true });
-    this.loadBossParts('assets/boss_parts.glb?v=18');
+    this.loadBossParts('assets/boss_parts.glb?v=19');
     this.bossEye = new THREE.MeshBasicMaterial({ color: 0xfff27a });
     const bg = new THREE.Group();
     bg.visible = false;
@@ -307,6 +331,10 @@ export class Game {
         add(new THREE.SphereGeometry(0.13, 8, 6), E, sx * (hs * 0.4 + hl * 0.25), top + hl * 1.45, 0);
       }
     }
+    // 大魔王：皇冠之外再加四隻角
+    if (look.extraHorns === 'four') {
+      for (const sx of [-1, -0.45, 0.45, 1]) add(part('horn', () => new THREE.ConeGeometry(0.13, 1, 8), sx < 0).scale(1, hl, 1), D, sx * hs * 0.75, top - 0.1 + hl / 2, 0, -sx * 0.55);
+    }
     // 手臂與拳頭
     const al = 1.1 * look.armL, ax = 1.05 + 0.25 * w;
     for (const sx of [-1, 1]) {
@@ -403,13 +431,107 @@ export class Game {
 
   applyTheme(th) {
     this.theme = th;
-    this.scene.background.setHex(th.bg);
-    this.scene.fog.color.setHex(th.bg);
     this.groundMat.color.setHex(th.ground);
     this.layoutDeco(th);
+    this.paintSky();
+  }
+
+  // 天空＝場景原本的顏色往粉紅色混 skyCur（藍天被偷的程度），保持明亮
+  paintSky() {
+    const th = this.theme || C.THEMES[0];
+    // skyBlueCur：結局「藍天回來了」時把場景天空（魔王城本來是粉紅的）漸變成真正的藍天
+    const sky = tmpCol.setHex(th.bg).lerp(SKY_BLUE, this.skyBlueCur).lerp(SKY_RED, this.skyCur);
+    this.scene.background.copy(sky);
+    this.scene.fog.color.copy(sky);
     // 手機以外的寬螢幕，遊戲兩旁的網頁背景也跟著場景換色
     const hex = n => '#' + n.toString(16).padStart(6, '0');
-    document.body.style.background = `linear-gradient(${hex(th.bg)} 40%, ${hex(th.ground)})`;
+    document.body.style.background = `linear-gradient(#${sky.getHexString()} 40%, ${hex(th.ground)})`;
+  }
+
+  // instant：直接換；否則在 render 裡慢慢變（劇情拿到碎片時）
+  setSkyRed(v, instant = false) {
+    this.skyRed = v;
+    if (instant) { this.skyCur = v; this.paintSky(); }
+  }
+
+  // ======================================================== 劇情場景
+  // 場景：該區的 3D 場景，左前方站阿布＋藍軍、後方站魔王＋紅軍。opts.holo＝大魔王以「天上的影像」出現；opts.ending＝結局（沒有紅軍）
+  storyScene(area, opts = {}) {
+    this.clear();
+    this.running = false;
+    this.shake = 0;
+    this.skyBlue = this.skyBlueCur = 0;
+    this.applyTheme(C.THEMES[area]);
+    this.setSkyRed(opts.tint ?? 0, true);
+    const king = C.kingOf(area);
+    const faces = {};
+    // 頭像：大魔王、該區巨人王、阿布（大魔王先組一次拍照，再換成場景要用的）
+    this.buildBoss(C.FINAL_BOSS.look, C.THEMES[9].boss);
+    faces.demon = this.portrait(this.bossGroup, this.bossHeadY(C.FINAL_BOSS.look));
+    if (opts.holo) {
+      this.bossGroup.position.set(0, 4.2, -20);
+      this.bossGroup.scale.setScalar(2.2);
+    } else {
+      if (area !== 9) this.buildBoss(king.look, king.color);
+      faces.boss = this.portrait(this.bossGroup, this.bossHeadY(king.look));
+      this.bossGroup.position.set(1.3, 0, opts.ending ? -4.5 : -6.5);
+      this.bossGroup.scale.setScalar(1);
+    }
+    this.bossGroup.rotation.set(0, opts.holo ? 0 : -0.25, 0);
+    this.bossGroup.visible = true;
+    faces.abu = this.portrait(this.abu, 0.68, true);
+    this.abu.position.set(-1.3, 0, 1.8);
+    this.abu.rotation.set(0, 0.4, 0);
+    this.abu.scale.setScalar(1.7);
+    this.abu.visible = true;
+    // 背景群眾：藍軍在左邊、紅軍在魔王旁邊（不跑模擬，只畫出來）
+    let seed = area * 97 + 13;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 40; i++) this.units.push({ x: -3.6 + rnd() * 1.6, z: -1 + rnd() * 5, phase: rnd() * 6.28 });
+    for (let i = 0; i < 14; i++) this.units.push({ x: 2.1 + rnd() * 1.5, z: 1.5 + rnd() * 3, phase: rnd() * 6.28 });
+    if (!opts.ending) {
+      for (let i = 0; i < 70; i++) this.enemies.push({ x: -1.5 + rnd() * 5.5, z: -12 + rnd() * 4.5, phase: rnd() * 6.28, scale: 1, flash: 0 });
+    }
+    this.story = { shot: 'wide', abuTalk: false, bossBase: this.bossGroup.position.y, holo: !!opts.holo };
+    this.camPos.set(0, 4.5, 12); this.camAim.set(0, 1.6, -3);
+    return { faces, kingName: king.name };
+  }
+
+  // 依說話的人換鏡頭：abu / boss / demon / narr（全景）
+  storyShot(who) {
+    if (!this.story) return;
+    this.story.shot = who === 'abu' ? 'abu' : (who === 'boss' || who === 'demon') ? (this.story.holo ? 'holo' : 'boss') : 'wide';
+    this.story.abuTalk = who === 'abu';
+  }
+
+  endStory() {
+    this.story = null;
+    this.abu.visible = false;
+    this.skyBlue = this.skyBlueCur = 0;
+    this.clear();
+  }
+
+  bossHeadY(look) { const hs = 0.62 * look.headS; return 2.7 + hs * 0.55; }
+
+  // 把一個模型的頭部拍成頭像（另外一個小 renderer，回傳 dataURL）
+  portrait(obj, headY, small = false) {
+    if (!this.pr) {
+      this.pr = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      this.pr.setSize(160, 160);
+      this.prScene = new THREE.Scene();
+      this.prScene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f9a, 1.4));
+      const l = new THREE.DirectionalLight(0xffffff, 1.4); l.position.set(3, 5, 8); this.prScene.add(l);
+      this.prCam = new THREE.PerspectiveCamera(30, 1, 0.05, 50);
+    }
+    const c = obj.clone();
+    c.position.set(0, 0, 0); c.rotation.set(0, 0, 0); c.scale.setScalar(1); c.visible = true;
+    this.prScene.add(c);
+    const d = small ? 0.95 : 4.2;
+    this.prCam.position.set(d * 0.18, headY + d * 0.08, d);
+    this.prCam.lookAt(0, headY - (small ? 0.03 : 0.25), 0);
+    this.pr.render(this.prScene, this.prCam);
+    this.prScene.remove(c);
+    return this.pr.domElement.toDataURL();
   }
 
   startLevel(idx, up) {
@@ -1156,16 +1278,34 @@ export class Game {
 
   // ======================================================== 畫面
   render() {
+    // 天空色調慢慢變（劇情拿到碎片、結局天空變回藍色）
+    if (Math.abs(this.skyCur - this.skyRed) > 0.001 || Math.abs(this.skyBlueCur - this.skyBlue) > 0.001) {
+      this.skyCur += Math.sign(this.skyRed - this.skyCur) * Math.min(Math.abs(this.skyRed - this.skyCur), 0.004);
+      this.skyBlueCur += Math.sign(this.skyBlue - this.skyBlueCur) * Math.min(Math.abs(this.skyBlue - this.skyBlueCur), 0.008);
+      this.paintSky();
+    }
     // 鏡頭震動
     const s = this.shake;
     const goal = this.fpv && this.running ? 1 : 0;   // 選單、結算畫面維持俯視
     this.camT += (goal - this.camT) * 0.12;
     if (Math.abs(goal - this.camT) < 0.001) this.camT = goal;
-    const t = this.camT * this.camT * (3 - 2 * this.camT);   // 平滑曲線
-    // 第一人稱位置：軍團正後方、略高於小人頭頂，看向遠方跑道
-    const fx = this.centerX, fz = this.squadR() + 0.9;
-    this.camPos.set(fx, 1.5, fz).lerp(this.camBase, 1 - t);
-    this.camAim.set(fx * 0.6, 0.4, -30).lerp(this.camLook, 1 - t);
+    let t = this.camT * this.camT * (3 - 2 * this.camT);   // 平滑曲線
+    const St = this.story;
+    if (St) {
+      // 劇情：鏡頭慢慢推到說話的人；阿布說話時跳動、魔王輕輕上下浮
+      const [p, a] = STORY_SHOTS[St.shot];
+      this.camPos.lerp(v3.set(...p), 0.05);
+      this.camAim.lerp(v3.set(...a), 0.05);
+      t = 0;
+      this.abu.position.y = St.abuTalk ? Math.abs(Math.sin(this.time * 9)) * 0.08 : 0;
+      this.bossGroup.position.y = St.bossBase + Math.sin(this.time * 2) * (St.holo ? 0.4 : 0.06);
+      this.time += 1 / 60;   // 劇情時 update 沒在跑，讓動畫時間照樣前進
+    } else {
+      // 第一人稱位置：軍團正後方、略高於小人頭頂，看向遠方跑道
+      const fx = this.centerX, fz = this.squadR() + 0.9;
+      this.camPos.set(fx, 1.5, fz).lerp(this.camBase, 1 - t);
+      this.camAim.set(fx * 0.6, 0.4, -30).lerp(this.camLook, 1 - t);
+    }
     const ss = s * (1 - 0.5 * t);   // 第一人稱時震動減半，不然會暈
     this.camera.position.set(
       this.camPos.x + (Math.random() - 0.5) * ss,

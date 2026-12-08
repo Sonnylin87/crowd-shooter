@@ -252,6 +252,16 @@ function bossIdentity(i, kind) {
   return { name: BOSS_TITLES[area][i % 10] + KIND_NOUN[kind], look, mods };
 }
 
+// 第 100 關＝劇情的赤天大魔王：最霸氣的組合（皇冠＋四隻角、尖刺肩甲、體型最大）
+export const FINAL_BOSS = {
+  name: '赤天大魔王',
+  look: {
+    body: 'box', bodyW: 1.3, head: 'box', headS: 1.3, eyes: 3, eyeColor: 0xfff27a,
+    horns: 'crown', extraHorns: 'four', hornLen: 1.6, spikes: true, pads: true, belt: true, tail: true,
+    armL: 1.3, fist: 'spike', hue: 0, light: 0,
+  },
+};
+
 export const LEVELS = Array.from({ length: LEVEL_COUNT }, (_, i) => {
   const L = {
     ...makeLevel({ name: `第 ${i + 1} 關`, ...(HANDMADE[i] || genLevel(i)) }),
@@ -260,9 +270,16 @@ export const LEVELS = Array.from({ length: LEVEL_COUNT }, (_, i) => {
   };
   const boss = L.events.find(e => e.type === 'boss');
   Object.assign(boss, bossIdentity(i, boss.kind));
+  if (i === LEVEL_COUNT - 1) Object.assign(boss, FINAL_BOSS);   // 劇情的大魔王：名字、外型固定（招式數值不動）
   L.bossName = boss.name;
   return L;
 });
+
+// 劇情場景要用的：第 a 區巨人王的外型與顏色
+export const kingOf = a => {
+  const L = LEVELS[a * 10 + 9];
+  return { look: L.events.find(e => e.type === 'boss').look, color: L.theme.boss, theme: L.theme, name: L.bossName };
+};
 
 // ---------- 無盡模式 ----------
 // 一段 = 2 輪（約 18 秒），難度等於第 i 關；每段難度 +ENDLESS.step 關，每 ENDLESS.bossEvery 段出一隻 Boss
