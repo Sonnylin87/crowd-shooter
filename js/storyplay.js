@@ -1,5 +1,5 @@
 // 劇情播放器：章名卡 → 對話框（頭像、名字、打字機效果）；點一下顯示整句／下一句，右上「跳過」
-import { CHAPTERS, ENDING, SPEAKERS } from './story.js?v=19';
+import { CHAPTERS, ENDING, SPEAKERS } from './story.js?v=20';
 
 const $ = id => document.getElementById(id);
 
@@ -33,6 +33,7 @@ export function playStory(game, segs, done, sfx) {
     card.classList.remove('hidden', 'out');
     void card.offsetWidth;
     card.classList.add('in');
+    if (sfx) (title === '感謝遊玩！' ? sfx.win() : sfx.card());
     const t = setTimeout(go, 1800);
     function go() { clearTimeout(t); card.classList.add('hidden'); card.classList.remove('in'); onTap = null; next(); }
     onTap = go;
@@ -72,13 +73,15 @@ export function playStory(game, segs, done, sfx) {
     $('sb-face').classList.toggle('hidden', !face);
     if (face) $('sb-face').src = face;
     game.storyShot(L.who);
-    if (L.fx === 'redsky') game.setSkyRed(redFor(0));
+    // 大魔王每一段第一次開口時，來一聲登場音
+    if (L.who === 'demon' && !lines.slice(0, li).some(x => x.who === 'demon') && sfx) sfx.demon();
+    if (L.fx === 'redsky') { game.setSkyRed(redFor(0)); if (sfx) sfx.redsky(); }
     if (L.fx === 'shard') {
       game.setSkyRed(redFor(seg.area + 1));
       game.floatScreen(`💎 藍天碎片 ${seg.area + 1}/10`, 'gold');
-      if (sfx) sfx.win();
+      if (sfx) sfx.shard();
     }
-    if (L.fx === 'bluesky') { game.setSkyRed(0); game.skyBlue = 1; }
+    if (L.fx === 'bluesky') { game.setSkyRed(0); game.skyBlue = 1; if (sfx) sfx.bluesky(); }
     // 打字機
     full = L.text; shown = 0;
     const el = $('sb-text');
@@ -88,6 +91,7 @@ export function playStory(game, segs, done, sfx) {
     typing = setInterval(() => {
       shown++;
       el.textContent = full.slice(0, shown);
+      if (sfx) sfx.voice(L.who, full[shown - 1]);
       if (shown >= full.length) endType();
     }, TYPE_MS);
     onTap = () => {

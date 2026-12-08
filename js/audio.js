@@ -43,6 +43,7 @@ function noise(dur, vol = 0.3, freq = 1000) {
   const t = ctx.currentTime;
   const src = ctx.createBufferSource();
   src.buffer = noiseBuf;
+  src.loop = true;   // 雜訊只有 1 秒，長一點的音效（劇情）要循環
   const f = ctx.createBiquadFilter();
   f.type = 'lowpass';
   f.frequency.value = freq;
@@ -79,7 +80,61 @@ export const sfx = {
   win()    { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => tone(f, 0.2, 'square', 0.14), i * 110)); },
   fail()   { [392, 330, 262].forEach((f, i) => setTimeout(() => tone(f, 0.28, 'triangle', 0.2), i * 170)); },
   click()  { tone(700, 0.04, 'sine', 0.12); },
+
+  // ---------------- 劇情
+  // 說話音：打字時每個字一聲「嘰哩咕嚕」，每個角色音色不同（旁白不出聲）
+  voice(who, ch) {
+    if (!ctx || muted || who === 'narr' || /[\s，。！？、…「」（）,.!?~：]/.test(ch)) return;
+    if (!ok('voice', 55)) return;
+    const V = VOICES[who] || VOICES.boss;
+    const f = V.notes[Math.floor(Math.random() * V.notes.length)];
+    tone(f, V.dur, V.type, V.vol, V.slide);
+    if (V.growl) noise(V.dur, V.growl, 500);
+  },
+  // 章名卡：咻一聲＋低音「咚」
+  card()   { sweep(0.5, 300, 3000, 0.25); setTimeout(() => tone(82, 0.6, 'sine', 0.45, 0.6), 180); },
+  // 天空變紅：低沉往下滑的不祥聲＋轟隆
+  redsky() { tone(220, 1.6, 'sawtooth', 0.12, 0.35); tone(233, 1.6, 'sawtooth', 0.1, 0.33); noise(1.4, 0.3, 220); },
+  // 拿到碎片：閃閃發亮的上行琶音
+  shard()  {
+    [1047, 1319, 1568, 2093].forEach((f, i) => setTimeout(() => tone(f, 0.35, 'sine', 0.16), i * 80));
+    setTimeout(() => [2637, 3136].forEach((f, i) => setTimeout(() => tone(f, 0.5, 'triangle', 0.07), i * 60)), 340);
+  },
+  // 藍天回來了：大三和弦慢慢往上、亮晶晶
+  bluesky() {
+    [523, 659, 784, 1047, 1319, 1568, 2093].forEach((f, i) => setTimeout(() => tone(f, 0.9, 'sine', 0.13), i * 140));
+    sweep(1.6, 400, 6000, 0.12);
+  },
+  // 大魔王影像出現
+  demon()  { tone(73, 1.2, 'sawtooth', 0.22, 0.8); tone(110, 1.0, 'square', 0.08, 0.7); noise(0.9, 0.35, 260); },
 };
+
+// 角色音色：notes＝隨機挑的音高（五聲音階，聽起來像在講話）
+const VOICES = {
+  abu:   { notes: [523, 587, 659, 784, 880], dur: 0.05, type: 'square', vol: 0.05, slide: 1.15 },      // 高、快、碎嘴
+  boss:  { notes: [131, 147, 165, 196], dur: 0.08, type: 'sawtooth', vol: 0.07, slide: 0.85 },          // 粗聲巨人
+  demon: { notes: [82, 92, 98, 110], dur: 0.1, type: 'sawtooth', vol: 0.09, slide: 0.8, growl: 0.06 },  // 低沉、帶一點沙啞
+};
+
+// 濾波雜訊從 f0 掃到 f1（咻～的聲音）
+function sweep(dur, f0, f1, vol) {
+  if (!ctx || muted) return;
+  const t = ctx.currentTime;
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.loop = true;
+  const f = ctx.createBiquadFilter();
+  f.type = 'bandpass'; f.Q.value = 2;
+  f.frequency.setValueAtTime(f0, t);
+  f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.4);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  src.connect(f).connect(g).connect(master);
+  src.start(t, Math.random() * 0.3);
+  src.stop(t + dur + 0.05);
+}
 
 export function vibrate(ms) {
   if (muted || !navigator.vibrate) return;
