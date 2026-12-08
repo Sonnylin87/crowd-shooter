@@ -211,7 +211,58 @@ function drum(kind, t, vol) {
   src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.02);
 }
 
+// ---------------- 劇情配樂：story 輕快冒險（大調）、tense 大魔王（緊張）、sad 感傷、ending 藍天回來（溫暖大調）
+const STORY_MUSIC = {
+  story:  { bpm: 104, keyOff: 3, prog: [[0, 1], [7, 1], [9, 0], [5, 1]] },              // I V vi IV
+  tense:  { bpm: 80,  keyOff: -12, prog: [[0, 0], [1, 1], [0, 0], [-2, 1]] },           // i bII i bVII，低沉
+  sad:    { bpm: 70,  keyOff: 0, prog: [[0, 0], [5, 0], [-4, 1], [-5, 1]] },            // i iv VI V
+  ending: { bpm: 92,  keyOff: 3, prog: [[0, 1], [5, 1], [9, 0], [7, 1], [0, 1], [5, 1], [7, 1], [7, 1]] },  // I IV vi V…
+};
+
+function storyStep(s, t) {
+  const T = track, sp = 60 / T.bpm / 4, K = T.kind;
+  const bar = Math.floor(s / 16) % T.prog.length;
+  const [rootOff, major] = T.prog[bar];
+  const root = T.key + rootOff;
+  const chord = [0, major ? 4 : 3, 7, 12, major ? 16 : 15];
+  const i = s % 16;
+  if (K === 'story') {
+    if (i === 0 || i === 8) drum('kick', t, 0.45);
+    if (i === 4 || i === 12) drum('snare', t, 0.1);
+    if (i % 4 === 2) drum('hat', t, 0.04);
+    if (i % 4 === 0) musicVoice(mtof(root - 24), t, sp * 3.5, 'triangle', 0.3);
+    if (i % 2 === 0) musicVoice(mtof(root + chord[(i / 2) % 4]), t, sp * 1.8, 'sine', 0.07);
+  } else if (K === 'tense') {
+    // 心跳般的大鼓、低音持續、每小節一個沉重和弦
+    if (i === 0 || i === 3) drum('kick', t, i === 0 ? 0.7 : 0.45);
+    if (i === 0) {
+      musicVoice(mtof(root - 12), t, sp * 15, 'sawtooth', 0.07, 0.3);
+      for (const c of chord.slice(0, 3)) musicVoice(mtof(root + c), t, sp * 14, 'sawtooth', 0.025, 0.4);
+    }
+    if (i === 8) musicVoice(mtof(root - 12 + 1), t, sp * 2, 'square', 0.04);
+  } else if (K === 'sad') {
+    // 沒有鼓，慢慢的琶音和長音
+    if (i === 0) musicVoice(mtof(root - 12), t, sp * 15, 'triangle', 0.18, 0.2);
+    if (i % 3 === 0) musicVoice(mtof(root + chord[(i / 3) % 5]), t, sp * 4, 'sine', 0.07, 0.03);
+  } else {
+    // ending：輕鼓、明亮的琶音、高音鈴聲
+    if (i === 0 || i === 8) drum('kick', t, 0.4);
+    if (i === 12) drum('snare', t, 0.08);
+    if (i % 2 === 1) drum('hat', t, 0.03);
+    if (i % 8 === 0) musicVoice(mtof(root - 24), t, sp * 7, 'triangle', 0.3);
+    musicVoice(mtof(root + chord[i % 4]), t, sp * 1.2, 'sine', 0.05);
+    if (i === 0 || i === 6) musicVoice(mtof(root + 24 + chord[(bar + i) % 3]), t, sp * 6, 'sine', 0.05);
+  }
+  // 主旋律：每 2 小節的後半出現（tense 沒有旋律）
+  const mel = T.melody[s % 32];
+  if (K !== 'tense' && mel >= 0 && Math.floor(s / 16) % 2 === 1) {
+    const oct = K === 'ending' ? 24 : 12;
+    musicVoice(mtof(root + oct + chord[mel]), t, sp * (K === 'sad' ? 3.5 : 1.8), K === 'story' ? 'triangle' : 'sine', K === 'sad' ? 0.07 : 0.08, 0.01);
+  }
+}
+
 function playStep(s, t) {
+  if (STORY_MUSIC[track.kind]) return storyStep(s, t);
   const T = track, sp = 60 / T.bpm / 4;               // 一格 = 16 分音符
   const bar = Math.floor(s / 16) % T.prog.length;
   const [rootOff, major] = T.prog[bar];
@@ -265,6 +316,8 @@ function playStep(s, t) {
 
 function scheduler() {
   if (!ctx || !track) return;
+  // 切到背景分頁時計時器變慢，回來時不要一口氣補放一大堆音符
+  if (nextT < ctx.currentTime - 0.5) nextT = ctx.currentTime + 0.05;
   const sp = 60 / track.bpm / 4;
   while (nextT < ctx.currentTime + 0.12) {
     playStep(step, nextT);
@@ -273,7 +326,7 @@ function scheduler() {
   }
 }
 
-// kind: 'menu' | 'level' | 'boss'；area: 第幾區（0–9），用來換調和旋律
+// kind: 'menu' | 'level' | 'boss'，劇情用 'story' | 'tense' | 'sad' | 'ending'；area: 第幾區（0–9），用來換調和旋律
 export function playMusic(kind, area = 0) {
   if (!ctx) return;
   if (!musicGain) {
@@ -281,13 +334,22 @@ export function playMusic(kind, area = 0) {
     musicGain.connect(ctx.destination);
   }
   musicGain.gain.value = musicOn ? MUSIC_VOL : 0;
-  const key = KEYS[area % KEYS.length] + (kind === 'boss' ? -2 : 0);
   if (track && track.kind === kind && track.area === area) return;
-  track = {
-    kind, area, key, prog: PROG[kind],
-    bpm: { menu: 96, level: 128, boss: 152 }[kind],
-    melody: makeMelody(area * 31 + { menu: 1, level: 7, boss: 13 }[kind], kind === 'boss' ? 0.55 : 0.4),
-  };
+  const SM = STORY_MUSIC[kind];
+  if (SM) {
+    // 劇情配樂（每章換調和旋律）
+    track = {
+      kind, area, key: KEYS[area % KEYS.length] + SM.keyOff, prog: SM.prog, bpm: SM.bpm,
+      melody: makeMelody(area * 31 + { story: 19, tense: 23, sad: 29, ending: 37 }[kind], kind === 'sad' ? 0.15 : 0.3),
+    };
+  } else {
+    const key = KEYS[area % KEYS.length] + (kind === 'boss' ? -2 : 0);
+    track = {
+      kind, area, key, prog: PROG[kind],
+      bpm: { menu: 96, level: 128, boss: 152 }[kind],
+      melody: makeMelody(area * 31 + { menu: 1, level: 7, boss: 13 }[kind], kind === 'boss' ? 0.55 : 0.4),
+    };
+  }
   step = 0;
   nextT = ctx.currentTime + 0.06;
   if (!timer) timer = setInterval(scheduler, 25);

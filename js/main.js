@@ -1,9 +1,9 @@
-import { Game } from './game.js?v=20';
-import { LEVELS, UPGRADES, upgradeCost, MAX_UPGRADE, BOSS_NAMES, TRACK_HALF, ENDLESS } from './config.js?v=20';
-import { load, store } from './save.js?v=20';
-import { initAudio, setMuted, sfx, playMusic, stopMusic, setMusicOn } from './audio.js?v=20';
-import { CHAPTERS, ENDING, RETURNING_PROMPT } from './story.js?v=20';
-import { playStory, redFor } from './storyplay.js?v=20';
+import { Game } from './game.js?v=21';
+import { LEVELS, UPGRADES, upgradeCost, MAX_UPGRADE, BOSS_NAMES, TRACK_HALF, ENDLESS } from './config.js?v=21';
+import { load, store } from './save.js?v=21';
+import { initAudio, setMuted, sfx, playMusic, stopMusic, setMusicOn } from './audio.js?v=21';
+import { CHAPTERS, ENDING, RETURNING_PROMPT } from './story.js?v=21';
+import { playStory, redFor } from './storyplay.js?v=21';
 
 const $ = id => document.getElementById(id);
 const save = load();
@@ -96,10 +96,10 @@ const game = new Game($('c'), $('labels'), {
 // 播劇情：藏掉其他畫面，播完收掉劇情場景、天空回到目前進度，再做 after
 function runStory(segs, after) {
   show('menu', false); show('result', false); show('hud', false); show('storylist', false); show('prompt', false);
-  playMusic('menu');
-  playStory(game, segs, () => {
+  playStory(game, segs, () => {   // 劇情配樂由 storyplay 依場景挑；播完先停，接下來的畫面再放自己的音樂
     game.endStory();
     game.setSkyRed(redFor(shards()), true);
+    stopMusic();
     after();
   }, sfx);
 }

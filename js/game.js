@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import * as C from './config.js?v=20';
-import { sfx, vibrate, playMusic } from './audio.js?v=20';
+import * as C from './config.js?v=21';
+import { sfx, vibrate, playMusic } from './audio.js?v=21';
 
 const COL = {
   ally: new THREE.Color(0x2f7bff),
@@ -158,14 +158,14 @@ export class Game {
     };
     this.allyMesh = mkPeople();
     this.enemyMesh = mkPeople();
-    this.loadCharacter(this.allyMesh, 'assets/ally.glb?v=20', Math.PI);   // 模型臉朝 +Z，我方要轉過去面向敵人
-    this.loadCharacter(this.enemyMesh, 'assets/enemy.glb?v=20', 0);
+    this.loadCharacter(this.allyMesh, 'assets/ally.glb?v=21', Math.PI);   // 模型臉朝 +Z，我方要轉過去面向敵人
+    this.loadCharacter(this.enemyMesh, 'assets/enemy.glb?v=21', 0);
 
     // 副官阿布（劇情用，單獨一個模型、真的顏色）
     this.abu = new THREE.Mesh(person, new THREE.MeshLambertMaterial({ color: 0x4d8dff }));
     this.abu.visible = false;
     S.add(this.abu);
-    new GLTFLoader().load('assets/abu.glb?v=20', gltf => {
+    new GLTFLoader().load('assets/abu.glb?v=21', gltf => {
       gltf.scene.traverse(o => {
         if (!o.isMesh || this.abu.material.vertexColors) return;
         const g = o.geometry.clone(); g.applyMatrix4(o.matrixWorld);
@@ -197,7 +197,7 @@ export class Game {
     // Boss 模型：每關進場時依 look 重新組裝（buildBoss）
     this.bossMat = new THREE.MeshLambertMaterial({ color: 0xc62828, emissive: 0x000000, vertexColors: true, flatShading: true });
     this.bossDark = new THREE.MeshLambertMaterial({ color: 0x7a1414, vertexColors: true, flatShading: true });
-    this.loadBossParts('assets/boss_parts.glb?v=20');
+    this.loadBossParts('assets/boss_parts.glb?v=21');
     this.bossEye = new THREE.MeshBasicMaterial({ color: 0xfff27a });
     const bg = new THREE.Group();
     bg.visible = false;

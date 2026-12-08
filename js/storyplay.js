@@ -1,5 +1,6 @@
 // 劇情播放器：章名卡 → 對話框（頭像、名字、打字機效果）；點一下顯示整句／下一句，右上「跳過」
-import { CHAPTERS, ENDING, SPEAKERS } from './story.js?v=20';
+import { CHAPTERS, ENDING, SPEAKERS } from './story.js?v=21';
+import { playMusic } from './audio.js?v=21';
 
 const $ = id => document.getElementById(id);
 
@@ -53,6 +54,10 @@ export function playStory(game, segs, done, sfx) {
     const tint = lines.some(l => l.fx === 'redsky') ? 0 : redFor(shards);
     const holo = seg.kind !== 'ending' && a < 9 && lines.some(l => l.who === 'demon');
     ctx = game.storyScene(seg.kind === 'ending' ? 9 : a, { tint, holo, ending: seg.kind === 'ending' });
+    // 配樂：結局先感傷（藍天回來那句換溫暖曲）、第九章感傷、大魔王在場時緊張，其他輕快冒險
+    const mood = seg.kind === 'ending' || a === 8 ? 'sad'
+      : (holo || (a === 9 && lines.some(l => l.who === 'demon'))) ? 'tense' : 'story';
+    playMusic(mood, a);
     if (seg.kind === 'intro') showCard(`${ch.title}　${game.theme.name}`, ch.name, nextLine);
     else if (seg.kind === 'ending') showCard(ENDING.title, ENDING.name, nextLine);
     else nextLine();
@@ -81,7 +86,7 @@ export function playStory(game, segs, done, sfx) {
       game.floatScreen(`💎 藍天碎片 ${seg.area + 1}/10`, 'gold');
       if (sfx) sfx.shard();
     }
-    if (L.fx === 'bluesky') { game.setSkyRed(0); game.skyBlue = 1; if (sfx) sfx.bluesky(); }
+    if (L.fx === 'bluesky') { game.setSkyRed(0); game.skyBlue = 1; if (sfx) sfx.bluesky(); playMusic('ending', 9); }
     // 打字機
     full = L.text; shown = 0;
     const el = $('sb-text');
