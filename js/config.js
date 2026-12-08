@@ -107,16 +107,18 @@ function makeLevel(o) {
 // 每 10 關換一個場景配色
 // bg = 天空（也是霧的顏色）、ground = 跑道兩旁的地面、deco = 兩旁裝飾物（tree 樹 / building 大樓 / rock 石頭 / crystal 水晶）
 export const THEMES = [
-  { name: '夜城',   bg: 0x8fb4e8, ground: 0x6f8a5a, deco: 'building', decoCol: [0xc9cfdc, 0x9fb3d1, 0xe0b88a], boss: 0xc62828 },
-  { name: '沙漠',   bg: 0xf3d9a4, ground: 0xe2b86b, deco: 'rock',     decoCol: [0xc98a4b, 0xb5763a, 0x4f9a46], boss: 0xb5651d },
-  { name: '森林',   bg: 0xa8dcb0, ground: 0x5fae4e, deco: 'tree',     decoCol: [0x2f8a3a, 0x3fa34a, 0x6cc24a], boss: 0x6a1b9a },
-  { name: '雪原',   bg: 0xd8ecfa, ground: 0xf2f7fb, deco: 'tree',     decoCol: [0x2e6b4f, 0xdceefa, 0x3a7d5c], boss: 0x1565c0 },
-  { name: '火山',   bg: 0xf0a070, ground: 0x8a5a4a, deco: 'rock',     decoCol: [0x5a3a30, 0xff7a2a, 0x6b4438], boss: 0xff6f00 },
-  { name: '深海',   bg: 0x5ec3d8, ground: 0xe8d49a, deco: 'crystal',  decoCol: [0xff7aa8, 0xffa84a, 0x7ae0c8], boss: 0x00897b },
-  { name: '霓虹',   bg: 0xc9a0f0, ground: 0x7a6aa8, deco: 'building', decoCol: [0xff6ad5, 0x6ae0ff, 0xffe66a], boss: 0xd81b60 },
-  { name: '天空',   bg: 0xb8e2ff, ground: 0xffffff, deco: 'crystal',  decoCol: [0xfff3b0, 0xbfe6ff, 0xffc0e0], boss: 0xf9a825 },
-  { name: '廢墟',   bg: 0xcdbfa8, ground: 0x9a9a7a, deco: 'building', decoCol: [0xa89f90, 0x8a8070, 0x6f8a4a], boss: 0x5d4037 },
-  { name: '魔王城', bg: 0xd88aa8, ground: 0x7a4a6a, deco: 'crystal',  decoCol: [0xb03a6a, 0x5a2a7a, 0xff6a8a], boss: 0x880e4f },
+// deco：兩旁的裝飾（Blender 做的 assets/scenery.glb，每區一種）；decoCol：每個裝飾乘上的微調色
+// （模型本身有真的顏色，所以多半是接近白色的淡色；city/neon 的白色牆面、燈條會被染成該色）
+  { name: '夜城',   bg: 0x8fb4e8, ground: 0x6f8a5a, deco: 'city',   decoCol: [0xffffff, 0xdfe8ff, 0xfff0dc, 0xe8e4f0], boss: 0xc62828 },
+  { name: '沙漠',   bg: 0xf3d9a4, ground: 0xe2b86b, deco: 'cactus', decoCol: [0xffffff, 0xeaffd8, 0xfff2dc], boss: 0xb5651d },
+  { name: '森林',   bg: 0xa8dcb0, ground: 0x5fae4e, deco: 'tree',   decoCol: [0xffffff, 0xe2ffd4, 0xfff6cc], boss: 0x6a1b9a },
+  { name: '雪原',   bg: 0xd8ecfa, ground: 0xf2f7fb, deco: 'pine',   decoCol: [0xffffff, 0xe6f4ff, 0xeefff2], boss: 0x1565c0 },
+  { name: '火山',   bg: 0xf0a070, ground: 0x8a5a4a, deco: 'lava',   decoCol: [0xffffff, 0xffe6d6, 0xf2e2e2], boss: 0xff6f00 },
+  { name: '深海',   bg: 0x5ec3d8, ground: 0xe8d49a, deco: 'coral',  decoCol: [0xffffff, 0xffe0f0, 0xdcfff4], boss: 0x00897b },
+  { name: '霓虹',   bg: 0xc9a0f0, ground: 0x7a6aa8, deco: 'neon',   decoCol: [0xff6ad5, 0x6ae0ff, 0xffe66a], boss: 0xd81b60 },
+  { name: '天空',   bg: 0xb8e2ff, ground: 0xffffff, deco: 'cloud',  decoCol: [0xffffff, 0xfff6d8, 0xffe8f4], boss: 0xf9a825 },
+  { name: '廢墟',   bg: 0xcdbfa8, ground: 0x9a9a7a, deco: 'ruin',   decoCol: [0xffffff, 0xf2eee2, 0xe6eedc], boss: 0x5d4037 },
+  { name: '魔王城', bg: 0xd88aa8, ground: 0x7a4a6a, deco: 'spire',  decoCol: [0xffffff, 0xffe0f0, 0xeee0ff], boss: 0x880e4f },
 ];
 
 export const LEVEL_COUNT = 100;

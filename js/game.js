@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import * as C from './config.js?v=21';
-import { sfx, vibrate, playMusic } from './audio.js?v=21';
+import * as C from './config.js?v=22';
+import { sfx, vibrate, playMusic } from './audio.js?v=22';
 
 const COL = {
   ally: new THREE.Color(0x2f7bff),
@@ -13,6 +13,7 @@ const COL = {
 const PEOPLE_CAP = 6000;
 const DECO_N = 70;          // 兩旁裝飾物數量
 const DECO_FAR = -115, DECO_NEAR = 10;
+const TALL_DECO = new Set(['city', 'neon']);   // 單位方塊的大樓，擺放時拉成不同高度
 const tmpCol = new THREE.Color();
 const SKY_RED = new THREE.Color(0xff9fb2);   // 藍天被偷時天空混進去的粉紅色
 const SKY_BLUE = new THREE.Color(0x7ec4ff);  // 結局恢復的藍天
@@ -89,6 +90,35 @@ export class Game {
     this.buildWorld();
   }
 
+  // 小兵材質：Lambert ＋ 在 vertex shader 裡擺動手腳。
+  // _limb：±1＝左右腿、±2＝左右手臂（模型裡標好的，膠囊沒有＝0 不動）；_pivot：關節高度；繞 X 軸前後擺
+  walkMaterial() {
+    if (!this.uWalkTime) this.uWalkTime = { value: 0 };
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    mat.onBeforeCompile = sh => {
+      sh.uniforms.uWalkTime = this.uWalkTime;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', `#include <common>
+          attribute float _limb;
+          attribute float _pivot;
+          attribute vec2 aAnim;
+          uniform float uWalkTime;`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          {
+            float stepS = sin(uWalkTime * 9.0 + aAnim.x) * aAnim.y;
+            float kind = abs(_limb);
+            if (kind > 0.5) {
+              float ang = kind < 1.5 ? stepS * 0.55 * sign(_limb) : -stepS * 0.4 * sign(_limb);
+              float c = cos(ang), s = sin(ang);
+              float py = transformed.y - _pivot;
+              transformed.yz = vec2(py * c - transformed.z * s + _pivot, py * s + transformed.z * c);
+            }
+            transformed.y += abs(stepS) * 0.025;   // 每一步身體微微起伏
+          }`);
+    };
+    return mat;
+  }
+
   // 載入小兵模型（glb 裡只有一個網格，頂點色 × 每隻的隊伍色），換掉 InstancedMesh 的膠囊
   loadCharacter(mesh, url, rotY) {
     new GLTFLoader().load(url, gltf => {
@@ -99,6 +129,7 @@ export class Game {
       g.applyMatrix4(src.matrixWorld);
       if (rotY) g.rotateY(rotY);
       g.computeBoundingSphere();
+      g.setAttribute('aAnim', mesh.userData.anim);
       mesh.geometry = g;
       mesh.material.vertexColors = !!g.attributes.color;
       mesh.material.flatShading = true;
@@ -148,7 +179,13 @@ export class Game {
     const head = new THREE.SphereGeometry(0.14, 10, 8); head.translate(0, 0.7, 0);
     const person = mergeGeometries([body, head]);
     const mkPeople = () => {
-      const m = new THREE.InstancedMesh(person, new THREE.MeshLambertMaterial({ color: 0xffffff }), PEOPLE_CAP);
+      // 走路動畫：每隻的 aAnim＝(步伐相位, 擺動幅度)，shader 依模型的 _limb/_pivot 擺動手腳
+      const anim = new THREE.InstancedBufferAttribute(new Float32Array(PEOPLE_CAP * 2), 2);
+      anim.setUsage(THREE.DynamicDrawUsage);
+      const g = person.clone();
+      g.setAttribute('aAnim', anim);
+      const m = new THREE.InstancedMesh(g, this.walkMaterial(), PEOPLE_CAP);
+      m.userData.anim = anim;
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.setColorAt(0, COL.ally);
       m.count = 0;
@@ -158,14 +195,14 @@ export class Game {
     };
     this.allyMesh = mkPeople();
     this.enemyMesh = mkPeople();
-    this.loadCharacter(this.allyMesh, 'assets/ally.glb?v=21', Math.PI);   // 模型臉朝 +Z，我方要轉過去面向敵人
-    this.loadCharacter(this.enemyMesh, 'assets/enemy.glb?v=21', 0);
+    this.loadCharacter(this.allyMesh, 'assets/ally.glb?v=22', Math.PI);   // 模型臉朝 +Z，我方要轉過去面向敵人
+    this.loadCharacter(this.enemyMesh, 'assets/enemy.glb?v=22', 0);
 
     // 副官阿布（劇情用，單獨一個模型、真的顏色）
     this.abu = new THREE.Mesh(person, new THREE.MeshLambertMaterial({ color: 0x4d8dff }));
     this.abu.visible = false;
     S.add(this.abu);
-    new GLTFLoader().load('assets/abu.glb?v=21', gltf => {
+    new GLTFLoader().load('assets/abu.glb?v=22', gltf => {
       gltf.scene.traverse(o => {
         if (!o.isMesh || this.abu.material.vertexColors) return;
         const g = o.geometry.clone(); g.applyMatrix4(o.matrixWorld);
@@ -197,7 +234,7 @@ export class Game {
     // Boss 模型：每關進場時依 look 重新組裝（buildBoss）
     this.bossMat = new THREE.MeshLambertMaterial({ color: 0xc62828, emissive: 0x000000, vertexColors: true, flatShading: true });
     this.bossDark = new THREE.MeshLambertMaterial({ color: 0x7a1414, vertexColors: true, flatShading: true });
-    this.loadBossParts('assets/boss_parts.glb?v=21');
+    this.loadBossParts('assets/boss_parts.glb?v=22');
     this.bossEye = new THREE.MeshBasicMaterial({ color: 0xfff27a });
     const bg = new THREE.Group();
     bg.visible = false;
@@ -369,12 +406,11 @@ export class Game {
     const roof = new THREE.BoxGeometry(1.06, 0.06, 1.06); roof.translate(0, 1, 0);
     const rock = new THREE.DodecahedronGeometry(0.8, 0); rock.scale(1, 0.6, 1); rock.translate(0, 0.3, 0);
     const crystal = new THREE.OctahedronGeometry(0.5, 0); crystal.scale(0.7, 2, 0.7); crystal.translate(0, 0.9, 0);
-    const geos = {
-      tree: mergeGeometries([paint(trunk, 0x8a5a3a), paint(leaf1, 0xffffff), paint(leaf2, 0xffffff)]),
-      building: mergeGeometries([paint(box, 0xffffff), paint(roof, 0xd8d8d8)]),
-      rock: paint(rock, 0xffffff),
-      crystal: paint(crystal, 0xffffff),
-    };
+    // 載入前／失敗時的基本形狀（Blender 版在 assets/scenery.glb，tools/blender/make_scenery.py）
+    const tr = mergeGeometries([paint(trunk, 0x8a5a3a), paint(leaf1, 0x4fa34a), paint(leaf2, 0x5fb85a)]);
+    const bd = mergeGeometries([paint(box, 0xdde2ec), paint(roof, 0xb8bcc8)]);
+    const rk = paint(rock, 0x9a8a80), cr = paint(crystal, 0xe0a0d0);
+    const geos = { city: bd, cactus: rk, tree: tr, pine: tr, lava: rk, coral: cr, neon: bd, cloud: rk, ruin: bd, spire: cr };
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, flatShading: true });
     this.deco = {};
     for (const [k, g] of Object.entries(geos)) {
@@ -386,6 +422,14 @@ export class Game {
       this.deco[k] = m;
     }
     this.decoItems = [];
+    new GLTFLoader().load('assets/scenery.glb?v=22', gltf => {
+      gltf.scene.traverse(o => {
+        if (!o.isMesh || !this.deco[o.name]) return;
+        const g = o.geometry.clone();
+        g.applyMatrix4(o.matrixWorld);
+        this.deco[o.name].geometry = g;
+      });
+    }, undefined, err => console.warn('場景模型載入失敗，改用基本形狀：', err));
   }
 
   // 換場景時重新擺兩旁的裝飾
@@ -403,7 +447,7 @@ export class Game {
         x: side * (H + (near ? 1.2 + Math.random() * 3 : 4.5 + Math.random() * 10)),
         z: DECO_NEAR - Math.random() * (DECO_NEAR - DECO_FAR),
         s: 0.7 + Math.random() * 0.8, ry: Math.random() * 6.28,
-        h: th.deco === 'building' ? 1.5 + Math.random() * (near ? 3 : 7) : 1,
+        h: TALL_DECO.has(th.deco) ? 1.5 + Math.random() * (near ? 3 : 7) : 1,   // 大樓拉成不同高度
       };
       this.decoItems.push(it);
       m.setColorAt(i, tmpCol.setHex(th.decoCol[i % th.decoCol.length]));
@@ -1318,7 +1362,8 @@ export class Game {
 
     const am = this.allyMesh, em = this.enemyMesh;
     let ka = 0, ke = 0;
-    const put = (enemy, x, y, z, rx, scale, col) => {
+    // walk：擺動幅度（0＝站著不動，例如屍體、劇情、選單）
+    const put = (enemy, x, y, z, rx, scale, col, phase = 0, walk = 0) => {
       const m = enemy ? em : am;
       const k = enemy ? ke : ka;
       if (k >= PEOPLE_CAP) return;
@@ -1328,13 +1373,15 @@ export class Game {
       dummy.updateMatrix();
       m.setMatrixAt(k, dummy.matrix);
       m.setColorAt(k, col);
+      m.userData.anim.setXY(k, phase, walk);
       if (enemy) ke++; else ka++;
     };
-    const T = this.time;
+    this.uWalkTime.value = this.time;
     const PS = C.PERSON_SCALE;
-    for (const u of this.units) put(false, u.x, Math.abs(Math.sin(T * 12 + u.phase)) * 0.08, u.z, 0, PS, COL.ally);
+    const walking = this.running && !this.ended ? 1 : 0;   // 劇情、選單、結算時站著
+    for (const u of this.units) put(false, u.x, 0, u.z, 0, PS, COL.ally, u.phase, walking);
     for (const e of this.enemies) {
-      put(true, e.x, Math.abs(Math.sin(T * 11 + e.phase)) * 0.1 * e.scale, e.z, 0.15, e.scale * PS * C.ENEMY_DRAW, e.flash > 0 ? COL.white : COL.enemy);
+      put(true, e.x, 0, e.z, 0.12, e.scale * PS * C.ENEMY_DRAW, e.flash > 0 ? COL.white : COL.enemy, e.phase, walking);
     }
     for (const c of this.corpses) {
       let col;
@@ -1348,6 +1395,7 @@ export class Game {
     for (const [m, k] of [[am, ka], [em, ke]]) {
       m.count = k;
       m.instanceMatrix.needsUpdate = true;
+      m.userData.anim.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
 
@@ -1376,7 +1424,7 @@ export class Game {
       const R = this.squadR() + 0.2;
       this.ring.position.set(this.centerX, 0.04, 0);
       this.ring.scale.set(R, R, 1);
-      this.ring.rotation.z = T;
+      this.ring.rotation.z = this.time;
     }
 
     // 場景上的數字

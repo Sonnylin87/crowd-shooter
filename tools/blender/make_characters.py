@@ -23,8 +23,9 @@ def shade(obj, v):
     for d in attr.data:
         d.color = (*c, 1.0)
 
-def part(kind, v, loc, size, rot=(0, 0, 0), **kw):
-    """kind: box / sphere / cyl / cone；size 是 (x, y, z) 尺寸"""
+def part(kind, v, loc, size, rot=(0, 0, 0), limb=0, pivot=0.0, **kw):
+    """kind: box / sphere / cyl / cone；size 是 (x, y, z) 尺寸
+    limb：走路動畫用，±1＝左右腿、±2＝左右手臂（正負＝哪一邊），pivot＝擺動的關節高度（髖、肩）"""
     if kind == 'box':
         bpy.ops.mesh.primitive_cube_add(size=1)
     elif kind == 'sphere':
@@ -41,6 +42,10 @@ def part(kind, v, loc, size, rot=(0, 0, 0), **kw):
     o.location = loc
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
     shade(o, v)
+    # 自訂屬性（底線開頭才會匯出到 glTF）：three.js 讀成 _limb、_pivot，shader 用來擺動手腳
+    for name, val in (('_LIMB', float(limb)), ('_PIVOT', float(pivot))):
+        a = o.data.attributes.new(name, 'FLOAT', 'POINT')
+        for d in a.data: d.value = val
     return o
 
 def finish(name, parts):
@@ -55,6 +60,8 @@ def finish(name, parts):
     s = H / (max(zs) - min(zs))
     o.data.transform(Matrix.Translation((0, 0, -min(zs))))
     o.data.transform(Matrix.Scale(s, 4))
+    # 關節高度跟著一起縮放
+    for d in o.data.attributes['_PIVOT'].data: d.value = (d.value - min(zs)) * s
     # 平面著色（低多邊形風格）
     for poly in o.data.polygons: poly.use_smooth = False
     tris = sum(len(p.vertices) - 2 for p in o.data.polygons)
@@ -66,7 +73,7 @@ def export(o, path):
     o.select_set(True)
     bpy.context.view_layer.objects.active = o
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True,
-                              export_vertex_color='ACTIVE', export_materials='NONE',
+                              export_vertex_color='ACTIVE', export_materials='NONE', export_attributes=True,
                               export_normals=True, export_texcoords=False, export_yup=True)
 
 # ------------------------------------------------------------ 藍軍士兵
@@ -74,8 +81,8 @@ def build_ally():
     P = []
     # 靴子、腿
     for sx in (-1, 1):
-        P.append(part('box', 0.12, (sx * 0.13, -0.03, 0.08), (0.17, 0.26, 0.16)))
-        P.append(part('box', 0.55, (sx * 0.13, 0, 0.42), (0.17, 0.19, 0.56)))
+        P.append(part('box', 0.12, (sx * 0.13, -0.03, 0.08), (0.17, 0.26, 0.16), limb=sx, pivot=0.7))
+        P.append(part('box', 0.55, (sx * 0.13, 0, 0.42), (0.17, 0.19, 0.56), limb=sx, pivot=0.7))
     # 身體（防彈背心）＋腰帶
     P.append(part('box', 1.0, (0, 0, 0.98), (0.5, 0.32, 0.6)))
     P.append(part('box', 0.35, (0, 0, 0.72), (0.52, 0.34, 0.09)))
@@ -99,8 +106,8 @@ def build_enemy():
     P = []
     # 短粗腿＋爪
     for sx in (-1, 1):
-        P.append(part('box', 0.6, (sx * 0.17, 0, 0.22), (0.2, 0.22, 0.4)))
-        P.append(part('box', 0.15, (sx * 0.17, -0.06, 0.04), (0.22, 0.3, 0.1)))
+        P.append(part('box', 0.6, (sx * 0.17, 0, 0.22), (0.2, 0.22, 0.4), limb=sx, pivot=0.42))
+        P.append(part('box', 0.15, (sx * 0.17, -0.06, 0.04), (0.22, 0.3, 0.1), limb=sx, pivot=0.42))
     # 圓胖身體（八角柱）＋肚子
     P.append(part('cyl', 1.0, (0, 0, 0.78), (0.66, 0.54, 0.76), seg=8))
     P.append(part('box', 0.7, (0, -0.24, 0.66), (0.36, 0.08, 0.36)))
@@ -108,11 +115,11 @@ def build_enemy():
     for sx in (-1, 1):
         P.append(part('cone', 0.15, (sx * 0.3, 0.05, 1.2), (0.12, 0.12, 0.22), rot=(0, sx * 35, 0)))
     # 手臂垂到前面
-    P.append(part('box', 0.85, (-0.4, -0.06, 0.78), (0.16, 0.18, 0.5), rot=(15, 0, -10)))
-    P.append(part('box', 0.85, (0.4, -0.12, 0.84), (0.16, 0.18, 0.46), rot=(40, 0, 10)))
+    P.append(part('box', 0.85, (-0.4, -0.06, 0.78), (0.16, 0.18, 0.5), rot=(15, 0, -10), limb=-2, pivot=1.0))
+    P.append(part('box', 0.85, (0.4, -0.12, 0.84), (0.16, 0.18, 0.46), rot=(40, 0, 10), limb=2, pivot=1.0))
     # 狼牙棒（右手）
-    P.append(part('cyl', 0.2, (0.42, -0.38, 0.98), (0.07, 0.07, 0.5), rot=(55, 0, 0), seg=5))
-    P.append(part('ico', 0.12, (0.42, -0.58, 1.14), (0.22, 0.22, 0.22)))
+    P.append(part('cyl', 0.2, (0.42, -0.38, 0.98), (0.07, 0.07, 0.5), rot=(55, 0, 0), seg=5, limb=2, pivot=1.0))
+    P.append(part('ico', 0.12, (0.42, -0.58, 1.14), (0.22, 0.22, 0.22), limb=2, pivot=1.0))
     # 頭（方頭、往前伸）＋角＋眼睛＋嘴
     P.append(part('box', 1.0, (0, -0.1, 1.32), (0.44, 0.38, 0.34)))
     for sx in (-1, 1):
@@ -126,8 +133,8 @@ def build_abu():
     SKIN, NAVY, BLUE, BOOT = (0.98, 0.8, 0.66), (0.12, 0.2, 0.45), (0.22, 0.45, 0.95), (0.18, 0.12, 0.08)
     P = []
     for sx in (-1, 1):
-        P.append(part('box', BOOT, (sx * 0.13, -0.03, 0.08), (0.17, 0.26, 0.16)))
-        P.append(part('box', NAVY, (sx * 0.13, 0, 0.42), (0.17, 0.19, 0.56)))
+        P.append(part('box', BOOT, (sx * 0.13, -0.03, 0.08), (0.17, 0.26, 0.16), limb=sx, pivot=0.7))
+        P.append(part('box', NAVY, (sx * 0.13, 0, 0.42), (0.17, 0.19, 0.56), limb=sx, pivot=0.7))
     P.append(part('box', BLUE, (0, 0, 0.98), (0.5, 0.32, 0.6)))
     P.append(part('box', (0.35, 0.22, 0.12), (0, 0, 0.72), (0.52, 0.34, 0.09)))     # 皮帶
     P.append(part('box', (1.0, 0.82, 0.25), (0, -0.165, 0.72), (0.1, 0.03, 0.07)))  # 皮帶扣

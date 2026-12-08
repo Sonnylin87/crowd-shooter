@@ -22,6 +22,7 @@
 | 12-08 | 魔王零件 | 魔王改用 Blender 零件庫組裝（肌肉、獠牙、彎角、寶石皇冠、狼牙球…），`?v=18` |
 | 12-08 | 劇情 | 10 章劇情＋結局、副官阿布、藍天碎片、📖 劇情、老玩家提示、第 100 關赤天大魔王，`?v=19` |
 | 12-08 | 劇情音效 | 打字說話音（阿布高快、巨人王粗、大魔王低沉沙啞，旁白無聲）、章名卡咻咚、天空變紅、拿到碎片、藍天回來、大魔王登場（`audio.js` 的 `sfx.voice` 等，即時合成），`?v=20` |
+| 12-08 | 走路＋場景 | 小兵改成真的走路（腿擺動、紅軍手臂跟著甩，不再跳）；兩旁裝飾換成 Blender 做的每區專屬模型（大樓、仙人掌、圓樹、雪松、岩漿岩、珊瑚、霓虹樓、雲、斷牆、尖塔），`?v=22` |
 | 12-08 | 劇情配樂 | `STORY_MUSIC` 四首：story 輕快冒險（一般章節）、tense 緊張（大魔王影像、第十章開場）、sad 感傷（第九章、結局前半）、ending 溫暖大調（結局「藍天回來」那句起）；每章換調，播完停掉再接關卡音樂，`?v=21` |
 
 ## 已定案的決定（2026-12-06 grill 討論）
@@ -127,6 +128,15 @@ bot 依照最近一組門算 `GATE_OPS[op].apply(n)` 選較大的一邊。2026-1
 - `game.js`：我方、敵方各一個 InstancedMesh（`allyMesh`、`enemyMesh`），屍體跟原陣營；`loadCharacter` 非同步載入，失敗時維持膠囊；我方模型轉 180° 面向敵人
 - 在 Blender 視窗裡看（套遊戲藍/紅色）：`blender --python tools/blender/view_characters.py -- assets`
 - Blender 5.3 新材質預設沒有節點，腳本要自己建 Principled + Output
+
+### 走路動畫（12-08）
+- `make_characters.py` 的 `part(..., limb, pivot)` 在模型上標 `_LIMB`（±1 左右腿、±2 左右手臂）和 `_PIVOT`（髖／肩高度），`export_attributes=True` 匯出；three.js 讀成 `_limb`、`_pivot`
+- `game.js` 的 `walkMaterial()`：Lambert ＋ `onBeforeCompile`，在 vertex shader 依 `_limb` 繞 X 軸擺動；每隻的 `aAnim`（InstancedBufferAttribute：步伐相位、幅度）在 `render()` 寫入，屍體、劇情、選單時幅度 0
+- 藍軍兩手握槍不擺，只擺腿；紅軍腿＋手臂（含狼牙棒）擺
+
+### 場景裝飾（12-08）
+- `assets/scenery.glb`，由 `tools/blender/make_scenery.py` 產生，10 個物件名字＝`THEMES` 的 `deco`：city、cactus、tree、pine、lava、coral、neon、cloud、ruin、spire；真的頂點色，`decoCol` 改成接近白的微調色（neon 的白燈條會被染成霓虹色）
+- city、neon 是單位方塊，`layoutDeco` 會拉成不同高度（`TALL_DECO`）；載入前用舊的基本形狀
 
 ### 魔王零件庫
 - `assets/boss_parts.glb`，由 `tools/blender/make_boss_parts.py` 產生；17 個零件（物件名字固定）：`body_box/body_round/body_capsule/belt/head_box/head_round/head_cone/horn/crown/arm/fist_box/fist_round/fist_spike/pad/back_spike/tail/tail_tip`

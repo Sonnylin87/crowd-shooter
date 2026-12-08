@@ -1,9 +1,9 @@
-import { Game } from './game.js?v=21';
-import { LEVELS, UPGRADES, upgradeCost, MAX_UPGRADE, BOSS_NAMES, TRACK_HALF, ENDLESS } from './config.js?v=21';
-import { load, store } from './save.js?v=21';
-import { initAudio, setMuted, sfx, playMusic, stopMusic, setMusicOn } from './audio.js?v=21';
-import { CHAPTERS, ENDING, RETURNING_PROMPT } from './story.js?v=21';
-import { playStory, redFor } from './storyplay.js?v=21';
+import { Game } from './game.js?v=22';
+import { LEVELS, UPGRADES, upgradeCost, MAX_UPGRADE, BOSS_NAMES, TRACK_HALF, ENDLESS } from './config.js?v=22';
+import { load, store } from './save.js?v=22';
+import { initAudio, setMuted, sfx, playMusic, stopMusic, setMusicOn } from './audio.js?v=22';
+import { CHAPTERS, ENDING, RETURNING_PROMPT } from './story.js?v=22';
+import { playStory, redFor } from './storyplay.js?v=22';
 
 const $ = id => document.getElementById(id);
 const save = load();
