@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import * as C from './config.js?v=22';
-import { sfx, vibrate, playMusic } from './audio.js?v=22';
+import * as C from './config.js?v=23';
+import { sfx, vibrate, playMusic } from './audio.js?v=23';
 
 const COL = {
   ally: new THREE.Color(0x2f7bff),
@@ -195,14 +195,14 @@ export class Game {
     };
     this.allyMesh = mkPeople();
     this.enemyMesh = mkPeople();
-    this.loadCharacter(this.allyMesh, 'assets/ally.glb?v=22', Math.PI);   // 模型臉朝 +Z，我方要轉過去面向敵人
-    this.loadCharacter(this.enemyMesh, 'assets/enemy.glb?v=22', 0);
+    this.loadCharacter(this.allyMesh, 'assets/ally.glb?v=23', Math.PI);   // 模型臉朝 +Z，我方要轉過去面向敵人
+    this.loadCharacter(this.enemyMesh, 'assets/enemy.glb?v=23', 0);
 
     // 副官阿布（劇情用，單獨一個模型、真的顏色）
     this.abu = new THREE.Mesh(person, new THREE.MeshLambertMaterial({ color: 0x4d8dff }));
     this.abu.visible = false;
     S.add(this.abu);
-    new GLTFLoader().load('assets/abu.glb?v=22', gltf => {
+    new GLTFLoader().load('assets/abu.glb?v=23', gltf => {
       gltf.scene.traverse(o => {
         if (!o.isMesh || this.abu.material.vertexColors) return;
         const g = o.geometry.clone(); g.applyMatrix4(o.matrixWorld);
@@ -234,7 +234,7 @@ export class Game {
     // Boss 模型：每關進場時依 look 重新組裝（buildBoss）
     this.bossMat = new THREE.MeshLambertMaterial({ color: 0xc62828, emissive: 0x000000, vertexColors: true, flatShading: true });
     this.bossDark = new THREE.MeshLambertMaterial({ color: 0x7a1414, vertexColors: true, flatShading: true });
-    this.loadBossParts('assets/boss_parts.glb?v=22');
+    this.loadBossParts('assets/boss_parts.glb?v=23');
     this.bossEye = new THREE.MeshBasicMaterial({ color: 0xfff27a });
     const bg = new THREE.Group();
     bg.visible = false;
@@ -422,7 +422,7 @@ export class Game {
       this.deco[k] = m;
     }
     this.decoItems = [];
-    new GLTFLoader().load('assets/scenery.glb?v=22', gltf => {
+    new GLTFLoader().load('assets/scenery.glb?v=23', gltf => {
       gltf.scene.traverse(o => {
         if (!o.isMesh || !this.deco[o.name]) return;
         const g = o.geometry.clone();
@@ -1334,6 +1334,9 @@ export class Game {
     this.camT += (goal - this.camT) * 0.12;
     if (Math.abs(goal - this.camT) < 0.001) this.camT = goal;
     let t = this.camT * this.camT * (3 - 2 * this.camT);   // 平滑曲線
+    // 第一人稱時藏起寶箱（槍械）和大個子頭上的數字，不然擋視線（Boss 血條照常顯示）
+    const fpvOn = this.camT > 0.5;
+    if (fpvOn !== this.labelFpv) { this.labelFpv = fpvOn; this.labelLayer.classList.toggle('fpv', fpvOn); }
     const St = this.story;
     if (St) {
       // 劇情：鏡頭慢慢推到說話的人；阿布說話時跳動、魔王輕輕上下浮

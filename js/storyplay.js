@@ -1,6 +1,6 @@
 // 劇情播放器：章名卡 → 對話框（頭像、名字、打字機效果）；點一下顯示整句／下一句，右上「跳過」
-import { CHAPTERS, ENDING, SPEAKERS } from './story.js?v=22';
-import { playMusic } from './audio.js?v=22';
+import { CHAPTERS, ENDING, SPEAKERS } from './story.js?v=23';
+import { playMusic } from './audio.js?v=23';
 
 const $ = id => document.getElementById(id);
 

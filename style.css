@@ -29,6 +29,7 @@ html, body {
   text-shadow: 0 2px 0 #000, 0 0 4px #000;
 }
 .lbl.chest { font-size: 20px; color: #ffe27a; }
+#labels.fpv .lbl.chest, #labels.fpv .lbl.big { display: none; }   /* 第一人稱時不擋視線 */
 .lbl.big { font-size: 15px; color: #fff; }
 .lbl.boss { width: 120px; }
 .lbl.boss .name { font-size: 13px; text-align: center; color: #ffb3b3; }
