@@ -18,6 +18,7 @@
 | 12-06 | 無盡模式 | 越跑越難、每 72 秒一隻 Boss、最高紀錄 |
 | 12-07 | 第一人稱 | 👁️ 按鈕／V 鍵切換視角 |
 | 12-07 | 大個子 | 敵人畫大 1.5 倍、每輪大個子 3 隻（還沒用 bot 驗證難度） |
+| 12-08 | Blender 模型 | 小兵改用 Blender 做的低多邊形模型（藍軍士兵、紅軍小怪），`?v=17` |
 
 ## 已定案的決定（2026-12-06 grill 討論）
 | 項目 | 決定 |
@@ -115,7 +116,16 @@ bot 依照最近一組門算 `GATE_OPS[op].apply(n)` 選較大的一邊。2026-1
 - 每輪大個子 1 → `BIG_COUNT` 3 隻（左中右、間隔 0.6 秒出發），每隻血量 ×`BIG_HP_EACH` 0.5（總血量 1.5 倍）；無盡模式同樣
 - 因為大個子撞到算 3×CROWD 換 1，難度會變高；這次沒跑 bot 模擬（NAS 沒瀏覽器）
 
+## Blender 小兵模型（2026-12-08）
+- `assets/ally.glb`（藍軍士兵：頭盔面罩、背包、步槍，268 三角形）、`assets/enemy.glb`（紅軍小怪：尖角、生氣眼、狼牙棒，228 三角形）；原本膠囊小人約 250
+- 由 `tools/blender/make_characters.py` 產生：`blender -b --python tools/blender/make_characters.py -- assets [預覽圖.png]`；改造型就改這支腳本重跑
+- 顏色＝頂點色（白 1.0／深 0.6／黑 0.1）× 每隻的隊伍色，所以受擊變白、倒地轉灰照舊
+- `game.js`：我方、敵方各一個 InstancedMesh（`allyMesh`、`enemyMesh`），屍體跟原陣營；`loadCharacter` 非同步載入，失敗時維持膠囊；我方模型轉 180° 面向敵人
+- 在 Blender 視窗裡看（套遊戲藍/紅色）：`blender --python tools/blender/view_characters.py -- assets`
+- Blender 5.3 新材質預設沒有節點，腳本要自己建 Principled + Output
+
 ## 尚未做／待確認
+- Blender 模型版還沒在手機上看效能
 - 手機實機測試（效能、拖曳手感）
 - 遊戲名稱是暫定的
 - 100 關版本只用 bot 模擬調過，還沒有真人實際玩到後期

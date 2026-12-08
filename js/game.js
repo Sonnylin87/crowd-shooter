@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import * as C from './config.js?v=16';
-import { sfx, vibrate, playMusic } from './audio.js?v=16';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as C from './config.js?v=17';
+import { sfx, vibrate, playMusic } from './audio.js?v=17';
 
 const COL = {
   ally: new THREE.Color(0x2f7bff),
@@ -77,6 +78,23 @@ export class Game {
     this.buildWorld();
   }
 
+  // 載入小兵模型（glb 裡只有一個網格，頂點色 × 每隻的隊伍色），換掉 InstancedMesh 的膠囊
+  loadCharacter(mesh, url, rotY) {
+    new GLTFLoader().load(url, gltf => {
+      let src = null;
+      gltf.scene.traverse(o => { if (o.isMesh && !src) src = o; });
+      if (!src) return;
+      const g = src.geometry.clone();
+      g.applyMatrix4(src.matrixWorld);
+      if (rotY) g.rotateY(rotY);
+      g.computeBoundingSphere();
+      mesh.geometry = g;
+      mesh.material.vertexColors = !!g.attributes.color;
+      mesh.material.flatShading = true;
+      mesh.material.needsUpdate = true;
+    }, undefined, err => console.warn('小兵模型載入失敗，改用膠囊：', url, err));
+  }
+
   // ======================================================== 場景建置
   buildWorld() {
     const S = this.scene;
@@ -113,16 +131,24 @@ export class Game {
     this.buildDeco();
     this.layoutDeco(C.THEMES[0]);   // 主選單背後也是亮的
 
-    // 所有小兵（我方、敵方、屍體）共用一個 InstancedMesh
+    // 小兵：我方、敵方各一個 InstancedMesh（屍體跟著原本陣營）。
+    // 先用膠囊小人，assets/*.glb（Blender 做的，tools/blender/make_characters.py）載入後換掉；載入失敗就維持膠囊。
     const body = new THREE.CapsuleGeometry(0.16, 0.28, 3, 8); body.translate(0, 0.32, 0);
     const head = new THREE.SphereGeometry(0.14, 10, 8); head.translate(0, 0.7, 0);
     const person = mergeGeometries([body, head]);
-    this.people = new THREE.InstancedMesh(person, new THREE.MeshLambertMaterial({ color: 0xffffff }), PEOPLE_CAP);
-    this.people.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.people.setColorAt(0, COL.ally);
-    this.people.count = 0;
-    this.people.frustumCulled = false;
-    S.add(this.people);
+    const mkPeople = () => {
+      const m = new THREE.InstancedMesh(person, new THREE.MeshLambertMaterial({ color: 0xffffff }), PEOPLE_CAP);
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.setColorAt(0, COL.ally);
+      m.count = 0;
+      m.frustumCulled = false;
+      S.add(m);
+      return m;
+    };
+    this.allyMesh = mkPeople();
+    this.enemyMesh = mkPeople();
+    this.loadCharacter(this.allyMesh, 'assets/ally.glb?v=17', Math.PI);   // 模型臉朝 +Z，我方要轉過去面向敵人
+    this.loadCharacter(this.enemyMesh, 'assets/enemy.glb?v=17', 0);
 
     // 子彈
     this.bulletMat = new THREE.MeshBasicMaterial({ color: 0xffd23f });
@@ -1121,9 +1147,11 @@ export class Game {
     if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     this.camera.updateMatrixWorld();
 
-    const m = this.people;
-    let k = 0;
-    const put = (x, y, z, rx, scale, col) => {
+    const am = this.allyMesh, em = this.enemyMesh;
+    let ka = 0, ke = 0;
+    const put = (enemy, x, y, z, rx, scale, col) => {
+      const m = enemy ? em : am;
+      const k = enemy ? ke : ka;
       if (k >= PEOPLE_CAP) return;
       dummy.position.set(x, y, z);
       dummy.rotation.set(rx, 0, 0);
@@ -1131,13 +1159,13 @@ export class Game {
       dummy.updateMatrix();
       m.setMatrixAt(k, dummy.matrix);
       m.setColorAt(k, col);
-      k++;
+      if (enemy) ke++; else ka++;
     };
     const T = this.time;
     const PS = C.PERSON_SCALE;
-    for (const u of this.units) put(u.x, Math.abs(Math.sin(T * 12 + u.phase)) * 0.08, u.z, 0, PS, COL.ally);
+    for (const u of this.units) put(false, u.x, Math.abs(Math.sin(T * 12 + u.phase)) * 0.08, u.z, 0, PS, COL.ally);
     for (const e of this.enemies) {
-      put(e.x, Math.abs(Math.sin(T * 11 + e.phase)) * 0.1 * e.scale, e.z, 0.15, e.scale * PS * C.ENEMY_DRAW, e.flash > 0 ? COL.white : COL.enemy);
+      put(true, e.x, Math.abs(Math.sin(T * 11 + e.phase)) * 0.1 * e.scale, e.z, 0.15, e.scale * PS * C.ENEMY_DRAW, e.flash > 0 ? COL.white : COL.enemy);
     }
     for (const c of this.corpses) {
       let col;
@@ -1145,11 +1173,14 @@ export class Game {
       else if (c.t < 0.1) col = COL.white;          // 受擊瞬間變白
       else col = tmpCol.copy(c.base).lerp(COL.gray, Math.min(1, (c.t - 0.1) * 3));
       const fade = c.t > c.life - 0.25 ? Math.max(0.01, (c.life - c.t) / 0.25) : 1;
-      put(c.x, c.y, c.z, c.rot, c.scale * fade * (c.gold ? 1 : PS * (c.base === COL.enemy ? C.ENEMY_DRAW : 1)), col);
+      const isEnemy = c.base === COL.enemy;
+      put(isEnemy, c.x, c.y, c.z, c.rot, c.scale * fade * (c.gold ? 1 : PS * (isEnemy ? C.ENEMY_DRAW : 1)), col);
     }
-    m.count = k;
-    m.instanceMatrix.needsUpdate = true;
-    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    for (const [m, k] of [[am, ka], [em, ke]]) {
+      m.count = k;
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
 
     // 子彈
     const bm = this.bulletMesh;

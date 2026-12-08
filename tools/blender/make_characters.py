@@ -1,0 +1,169 @@
+# 藍軍突擊：用 Blender 產生小兵模型（低多邊形、頂點色）
+# 執行：blender -b --python tools/blender/make_characters.py -- <輸出資料夾> [預覽圖.png]
+#
+# 顏色規則：遊戲裡每隻小兵的顏色 = 頂點色 × 隊伍顏色（藍/紅、受擊白、倒地灰）
+#   頂點色 1.0（白）= 完整隊伍色；0.6 = 深一點的隊伍色；0.1 = 接近黑（槍、靴子、面罩）
+# 座標：腳底在原點，身高約 0.85（跟原本膠囊小人一樣），臉朝 Blender -Y（匯出後是 three.js +Z）
+import bpy, bmesh, sys, math
+from mathutils import Vector, Matrix
+
+argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+OUT = argv[0] if argv else '.'
+PREVIEW = argv[1] if len(argv) > 1 else None
+H = 0.85   # 目標身高
+
+def reset():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+def shade(obj, v):
+    """整個物件塗上灰階頂點色 v"""
+    me = obj.data
+    attr = me.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')
+    for d in attr.data:
+        d.color = (v, v, v, 1.0)
+
+def part(kind, v, loc, size, rot=(0, 0, 0), **kw):
+    """kind: box / sphere / cyl / cone；size 是 (x, y, z) 尺寸"""
+    if kind == 'box':
+        bpy.ops.mesh.primitive_cube_add(size=1)
+    elif kind == 'sphere':
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=kw.get('seg', 8), ring_count=kw.get('rings', 5), radius=0.5)
+    elif kind == 'ico':
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.5)
+    elif kind == 'cyl':
+        bpy.ops.mesh.primitive_cylinder_add(vertices=kw.get('seg', 6), radius=0.5, depth=1)
+    elif kind == 'cone':
+        bpy.ops.mesh.primitive_cone_add(vertices=kw.get('seg', 5), radius1=0.5, radius2=0, depth=1)
+    o = bpy.context.active_object
+    o.scale = size
+    o.rotation_euler = [math.radians(a) for a in rot]
+    o.location = loc
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    shade(o, v)
+    return o
+
+def finish(name, parts):
+    bpy.ops.object.select_all(action='DESELECT')
+    for p in parts: p.select_set(True)
+    bpy.context.view_layer.objects.active = parts[0]
+    bpy.ops.object.join()
+    o = bpy.context.active_object
+    o.name = name
+    # 縮到目標身高、腳底貼地
+    zs = [v.co.z for v in o.data.vertices]
+    s = H / (max(zs) - min(zs))
+    o.data.transform(Matrix.Translation((0, 0, -min(zs))))
+    o.data.transform(Matrix.Scale(s, 4))
+    # 平面著色（低多邊形風格）
+    for poly in o.data.polygons: poly.use_smooth = False
+    tris = sum(len(p.vertices) - 2 for p in o.data.polygons)
+    print(f'[model] {name}: {tris} triangles')
+    return o
+
+def export(o, path):
+    bpy.ops.object.select_all(action='DESELECT')
+    o.select_set(True)
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True,
+                              export_vertex_color='ACTIVE', export_materials='NONE',
+                              export_normals=True, export_texcoords=False, export_yup=True)
+
+# ------------------------------------------------------------ 藍軍士兵
+def build_ally():
+    P = []
+    # 靴子、腿
+    for sx in (-1, 1):
+        P.append(part('box', 0.12, (sx * 0.13, -0.03, 0.08), (0.17, 0.26, 0.16)))
+        P.append(part('box', 0.55, (sx * 0.13, 0, 0.42), (0.17, 0.19, 0.56)))
+    # 身體（防彈背心）＋腰帶
+    P.append(part('box', 1.0, (0, 0, 0.98), (0.5, 0.32, 0.6)))
+    P.append(part('box', 0.35, (0, 0, 0.72), (0.52, 0.34, 0.09)))
+    P.append(part('box', 0.82, (0, -0.17, 1.02), (0.34, 0.04, 0.3)))   # 胸前護甲
+    # 背包
+    P.append(part('box', 0.5, (0, 0.24, 1.0), (0.36, 0.16, 0.42)))
+    # 手臂（兩手往前握槍）
+    P.append(part('box', 0.85, (-0.31, -0.12, 1.06), (0.13, 0.36, 0.14), rot=(-25, 0, 10)))
+    P.append(part('box', 0.85, (0.31, -0.14, 1.04), (0.13, 0.4, 0.14), rot=(-15, 0, -12)))
+    # 步槍
+    P.append(part('box', 0.1, (0.05, -0.42, 1.0), (0.08, 0.72, 0.12)))
+    P.append(part('box', 0.1, (0.05, -0.2, 0.9), (0.06, 0.1, 0.16), rot=(15, 0, 0)))   # 彈匣
+    # 頭＋頭盔＋面罩
+    P.append(part('sphere', 0.75, (0, 0, 1.48), (0.34, 0.34, 0.34), seg=8, rings=5))
+    P.append(part('sphere', 1.0, (0, 0.02, 1.56), (0.42, 0.42, 0.34), seg=8, rings=4))
+    P.append(part('box', 0.08, (0, -0.16, 1.48), (0.3, 0.06, 0.1)))
+    return finish('ally', P)
+
+# ------------------------------------------------------------ 紅軍小怪
+def build_enemy():
+    P = []
+    # 短粗腿＋爪
+    for sx in (-1, 1):
+        P.append(part('box', 0.6, (sx * 0.17, 0, 0.22), (0.2, 0.22, 0.4)))
+        P.append(part('box', 0.15, (sx * 0.17, -0.06, 0.04), (0.22, 0.3, 0.1)))
+    # 圓胖身體（八角柱）＋肚子
+    P.append(part('cyl', 1.0, (0, 0, 0.78), (0.66, 0.54, 0.76), seg=8))
+    P.append(part('box', 0.7, (0, -0.24, 0.66), (0.36, 0.08, 0.36)))
+    # 肩上尖刺
+    for sx in (-1, 1):
+        P.append(part('cone', 0.15, (sx * 0.3, 0.05, 1.2), (0.12, 0.12, 0.22), rot=(0, sx * 35, 0)))
+    # 手臂垂到前面
+    P.append(part('box', 0.85, (-0.4, -0.06, 0.78), (0.16, 0.18, 0.5), rot=(15, 0, -10)))
+    P.append(part('box', 0.85, (0.4, -0.12, 0.84), (0.16, 0.18, 0.46), rot=(40, 0, 10)))
+    # 狼牙棒（右手）
+    P.append(part('cyl', 0.2, (0.42, -0.38, 0.98), (0.07, 0.07, 0.5), rot=(55, 0, 0), seg=5))
+    P.append(part('ico', 0.12, (0.42, -0.58, 1.14), (0.22, 0.22, 0.22)))
+    # 頭（方頭、往前伸）＋角＋眼睛＋嘴
+    P.append(part('box', 1.0, (0, -0.1, 1.32), (0.44, 0.38, 0.34)))
+    for sx in (-1, 1):
+        P.append(part('cone', 0.15, (sx * 0.17, -0.06, 1.6), (0.11, 0.11, 0.3), rot=(-15, sx * 25, 0)))
+        P.append(part('box', 0.03, (sx * 0.1, -0.29, 1.37), (0.1, 0.03, 0.06), rot=(0, sx * -15, 0)))
+    P.append(part('box', 0.25, (0, -0.29, 1.22), (0.26, 0.03, 0.05)))
+    return finish('enemy', P)
+
+# ------------------------------------------------------------ 輸出
+import os
+reset()
+a = build_ally()
+export(a, os.path.join(OUT, 'ally.glb'))
+reset()
+e = build_enemy()
+export(e, os.path.join(OUT, 'enemy.glb'))
+
+# ------------------------------------------------------------ 預覽圖（藍 x3、紅 x3）
+if PREVIEW:
+    reset()
+    sc = bpy.context.scene
+    for path, col, xs, rotz in ((os.path.join(OUT, 'ally.glb'), (0.18, 0.48, 1.0), (-1.5, -1.0, -0.5), 180),
+                                (os.path.join(OUT, 'enemy.glb'), (0.9, 0.22, 0.21), (0.5, 1.0, 1.5), 0)):
+        bpy.ops.import_scene.gltf(filepath=path)
+        src = bpy.context.selected_objects[0]
+        mat = bpy.data.materials.new('m')
+        mat.use_nodes = True
+        nt = mat.node_tree
+        bsdf = nt.nodes['Principled BSDF']
+        vc = nt.nodes.new('ShaderNodeVertexColor')
+        mix = nt.nodes.new('ShaderNodeMix'); mix.data_type = 'RGBA'; mix.blend_type = 'MULTIPLY'
+        mix.inputs['Factor'].default_value = 1
+        mix.inputs[7].default_value = (*col, 1)
+        nt.links.new(vc.outputs['Color'], mix.inputs[6])
+        nt.links.new(mix.outputs[2], bsdf.inputs['Base Color'])
+        bsdf.inputs['Roughness'].default_value = 0.8
+        src.data.materials.clear(); src.data.materials.append(mat)
+        for i, x in enumerate(xs):
+            o = src if i == 0 else src.copy()
+            if i: sc.collection.objects.link(o)
+            o.location = (x, (i % 2) * 0.3, 0)
+            o.rotation_euler = (0, 0, math.radians(rotz + (i - 1) * 25))
+    bpy.ops.mesh.primitive_plane_add(size=20)
+    bpy.ops.object.light_add(type='SUN', rotation=(math.radians(50), 0, math.radians(30)))
+    bpy.context.active_object.data.energy = 3
+    w = bpy.data.worlds.new('w'); sc.world = w
+    w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (0.75, 0.85, 1, 1)
+    w.node_tree.nodes['Background'].inputs[1].default_value = 0.8
+    bpy.ops.object.camera_add(location=(0, -3.6, 1.5), rotation=(math.radians(78), 0, 0))
+    sc.camera = bpy.context.active_object
+    sc.camera.data.lens = 40
+    sc.render.engine = 'BLENDER_EEVEE_NEXT' if 'BLENDER_EEVEE_NEXT' in [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items] else 'BLENDER_EEVEE'
+    sc.render.resolution_x, sc.render.resolution_y = 1200, 600
+    sc.render.filepath = PREVIEW
+    bpy.ops.render.render(write_still=True)
